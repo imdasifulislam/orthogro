@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { getTranslations } from '../i18n';
 import type { AppLanguage, CategoryStyle, CurrencySymbol, Transaction } from '../types';
 import { getCategoryStyle } from './categoryVisuals';
@@ -1297,7 +1296,7 @@ function createPdfComposer(footerTitle: string, lang: AppLanguage) {
     y += 28;
   };
 
-  const finalizeAndSave = (filename: string) => {
+  const finalizeAndSave = async (filename: string) => {
     const totalPages = pages.length;
     pages.forEach((canvas, idx) => {
       const pCtx = canvas.getContext('2d');
@@ -1323,6 +1322,7 @@ function createPdfComposer(footerTitle: string, lang: AppLanguage) {
       );
     });
 
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({
       orientation: 'portrait',
       unit: 'pt',
@@ -1804,7 +1804,7 @@ export async function downloadTaxYearPdf(
     );
   }
 
-  composer.finalizeAndSave(`OrthoGro-Report-${report.fyCode}.pdf`);
+  await composer.finalizeAndSave(`OrthoGro-Report-${report.fyCode}.pdf`);
 }
 
 export async function downloadComparisonPdf(
@@ -2006,7 +2006,7 @@ export async function downloadComparisonPdf(
     tr.compareNoCategoryData
   );
 
-  composer.finalizeAndSave(
+  await composer.finalizeAndSave(
     `OrthoGro-Comparison-${comparison.primary.fyCode}-vs-${comparison.baseline.fyCode}.pdf`
   );
 }

@@ -1123,10 +1123,6 @@ export const DrilldownModal: React.FC<{
       ? t.common.borrow
       : drilldownType.toUpperCase();
 
-  const activePeriodLabel = isCategoryDrilldown
-    ? categoryPeriodTitle
-    : drilldownPeriodContext?.periodLabel ||
-      getPeriodLabel(drilldownFilter, customDateFrom, customDateTo, lang);
   const categoryTotal =
     isSavingGoalDrilldown && savingTargetAccounts
       ? periodFiltered.reduce((sum, tx) => sum + getSavingGoalTxDelta(tx, savingTargetAccounts), 0)
@@ -1287,7 +1283,6 @@ export const DrilldownModal: React.FC<{
                 drilldownType === 'expense') && (
                 <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                   {isCategoryDrilldown || isSavingGoalDrilldown ? `${typeTitle} · ` : ''}
-                  {activePeriodLabel} ·{' '}
                   <span className="font-mono-num font-semibold text-[#102A43] dark:text-slate-200">
                     {formatMoney(displayedTotal, currency)}
                   </span>

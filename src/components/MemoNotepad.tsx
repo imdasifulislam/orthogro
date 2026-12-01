@@ -253,6 +253,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const itemInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const qtyInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const priceInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const pendingRowFocusRef = useRef<{ index: number; field: 'name' | 'qty' | 'price' } | null>(
+    null
+  );
   const noteContentRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Notepad modal state
@@ -732,22 +735,39 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     });
   };
 
-  const appendAndFocusRow = () => {
-    setMemoRows((prev) => {
-      const last = prev[prev.length - 1];
-      if (
-        last &&
-        last.name.trim() === '' &&
-        last.qty.trim() === '' &&
-        last.price.trim() === ''
-      ) {
-        window.requestAnimationFrame(() => itemInputRefs.current[prev.length - 1]?.focus());
-        return prev;
-      }
-      const nextIndex = prev.length;
-      window.requestAnimationFrame(() => itemInputRefs.current[nextIndex]?.focus());
-      return [...prev, createEmptyRow()];
-    });
+  useEffect(() => {
+    const target = pendingRowFocusRef.current;
+    if (!target) return;
+    pendingRowFocusRef.current = null;
+    const refList =
+      target.field === 'qty'
+        ? qtyInputRefs.current
+        : target.field === 'price'
+        ? priceInputRefs.current
+        : itemInputRefs.current;
+    refList[target.index]?.focus();
+  }, [memoRows]);
+
+  const appendAndFocusRow = (field: 'name' | 'qty' | 'price' = 'name') => {
+    const last = memoRows[memoRows.length - 1];
+    if (
+      last &&
+      last.name.trim() === '' &&
+      last.qty.trim() === '' &&
+      last.price.trim() === ''
+    ) {
+      const refList =
+        field === 'qty'
+          ? qtyInputRefs.current
+          : field === 'price'
+          ? priceInputRefs.current
+          : itemInputRefs.current;
+      refList[memoRows.length - 1]?.focus();
+      return;
+    }
+    const nextIndex = memoRows.length;
+    pendingRowFocusRef.current = { index: nextIndex, field };
+    setMemoRows((prev) => [...prev, createEmptyRow()]);
   };
 
   const openExpenseDrawerForActive = () => {
@@ -1204,11 +1224,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            if (idx < memoRows.length - 1) {
-                              itemInputRefs.current[idx + 1]?.focus();
-                            } else if (!isReadOnly) {
-                              appendAndFocusRow();
-                            }
+                            qtyInputRefs.current[idx]?.focus();
                           }
                         }}
                         className={`min-w-0 flex-1 bg-transparent py-1 text-sm leading-snug focus:outline-none ${
@@ -1331,7 +1347,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                 <div className="pt-1 pl-1">
                   <button
                     type="button"
-                    onClick={appendAndFocusRow}
+                    onClick={() => appendAndFocusRow()}
                     className="inline-flex min-h-[36px] items-center gap-1.5 px-1 text-xs font-bold text-[#16845B] hover:underline dark:text-emerald-400"
                   >
                     <Plus className="h-3.5 w-3.5" />

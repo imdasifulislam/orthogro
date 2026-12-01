@@ -9,7 +9,6 @@ import {
   Play,
   PlusCircle,
   Users,
-  Wallet,
   X,
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -133,9 +132,13 @@ export const VideoTutorialModal: React.FC<VideoTutorialModalProps> = ({
             <X className="h-4 w-4" />
           </button>
 
-          {/* Soft Welcome Wallet Badge */}
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-[#16845B] shadow-xs dark:bg-emerald-950/50 dark:text-emerald-400">
-            <Wallet className="h-7 w-7" />
+          {/* OrthoGro Brand Logo Badge */}
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-100/90 bg-white p-2 shadow-sm dark:border-slate-700/80 dark:bg-slate-800/90">
+            <img
+              src="/orthogro-mark.png"
+              alt="OrthoGro"
+              className="h-full w-full object-contain"
+            />
           </div>
 
           <h2

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -33,13 +33,8 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
-import { AssistantDrawer } from './components/AssistantDrawer';
-import { AppPinLockScreen } from './components/AppPinLockScreen';
-import { AppPinSetupModal } from './components/AppPinSetupModal';
-import { AuthScreen, type LastUserHint } from './components/AuthScreen';
-import { CalculatorView } from './components/CalculatorView';
+import type { LastUserHint } from './components/AuthScreen';
 import { HomeDashboard } from './components/HomeDashboard';
-import { MemoNotepad } from './components/MemoNotepad';
 import {
   AddAccountModal,
   BudgetGoalsModal,
@@ -59,24 +54,59 @@ import {
   ToastContainer,
   TransferDeleteModal,
 } from './components/Modals';
-import { MilestoneModal } from './components/MilestoneModal';
-import { NotificationsModal } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SettingsView as SettingsPanel } from './components/SettingsView';
-import { ShareAppModal } from './components/ShareAppModal';
-import {
-  VideoTutorialModal,
-  type VideoTutorialMode,
-} from './components/VideoTutorialModal';
-import {
-  TransactionForm,
-  type TransactionPageSubTab,
-} from './components/TransactionForm';
+import type { VideoTutorialMode } from './components/VideoTutorialModal';
+import type { TransactionPageSubTab } from './components/TransactionForm';
 import {
   TransactionTypeDrawer,
   type SelectableTransactionType,
 } from './components/TransactionTypeDrawer';
+
+const AssistantDrawer = lazy(() =>
+  import('./components/AssistantDrawer').then((m) => ({ default: m.AssistantDrawer }))
+);
+const AppPinLockScreen = lazy(() =>
+  import('./components/AppPinLockScreen').then((m) => ({ default: m.AppPinLockScreen }))
+);
+const AppPinSetupModal = lazy(() =>
+  import('./components/AppPinSetupModal').then((m) => ({ default: m.AppPinSetupModal }))
+);
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+);
+const CalculatorView = lazy(() =>
+  import('./components/CalculatorView').then((m) => ({ default: m.CalculatorView }))
+);
+const MemoNotepad = lazy(() =>
+  import('./components/MemoNotepad').then((m) => ({ default: m.MemoNotepad }))
+);
+const MilestoneModal = lazy(() =>
+  import('./components/MilestoneModal').then((m) => ({ default: m.MilestoneModal }))
+);
+const NotificationsModal = lazy(() =>
+  import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal }))
+);
+const SettingsPanel = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const ShareAppModal = lazy(() =>
+  import('./components/ShareAppModal').then((m) => ({ default: m.ShareAppModal }))
+);
+const VideoTutorialModal = lazy(() =>
+  import('./components/VideoTutorialModal').then((m) => ({ default: m.VideoTutorialModal }))
+);
+const TransactionForm = lazy(() =>
+  import('./components/TransactionForm').then((m) => ({ default: m.TransactionForm }))
+);
+
+const LazyTabFallback: React.FC = () => (
+  <div className="flex min-h-[45vh] items-center justify-center">
+    <div className="h-7 w-7 animate-spin rounded-full border-[3px] border-emerald-100 border-t-[#16845B] dark:border-slate-800 dark:border-t-emerald-400" />
+  </div>
+);
+
+const BOOTSTRAPPED_USER_KEY_PREFIX = 'orthogro_bootstrapped_v1_';
 import {
   clearAppPin,
   getPinAccountKey,
@@ -818,6 +848,7 @@ function OrthoGroApp() {
   const [outgoingInvites, setOutgoingInvites] = useState<ShareInvite[]>([]);
   const [incomingEmailInvites, setIncomingEmailInvites] = useState<ShareInvite[]>([]);
   const [acceptedShareDocs, setAcceptedShareDocs] = useState<ShareInvite[]>([]);
+  const [memoNotesLoadedOwnerId, setMemoNotesLoadedOwnerId] = useState<string | null>(null);
 
   const activeOwnerId = activeSharedWorkspace
     ? activeSharedWorkspace.ownerUid
@@ -1164,6 +1195,20 @@ function OrthoGroApp() {
             localStorage.setItem(LAST_USER_HINT_STORAGE_KEY, JSON.stringify(hint));
           } catch {
             // ignore storage errors
+          }
+
+          let alreadyBootstrapped = false;
+          try {
+            alreadyBootstrapped =
+              !wasInGuestMode &&
+              localStorage.getItem(`${BOOTSTRAPPED_USER_KEY_PREFIX}${user.uid}`) === '1';
+          } catch {
+            alreadyBootstrapped = false;
+          }
+
+          if (alreadyBootstrapped) {
+            clearGuestDeviceData();
+            return;
           }
 
           const userDocRef = doc(db, 'users', user.uid);
@@ -1729,6 +1774,11 @@ function OrthoGroApp() {
           } else {
             clearGuestDeviceData();
           }
+          try {
+            localStorage.setItem(`${BOOTSTRAPPED_USER_KEY_PREFIX}${user.uid}`, '1');
+          } catch {
+            // ignore storage errors
+          }
         } else {
           setCurrentUser(null);
           const guestActive = localStorage.getItem(GUEST_STORAGE_KEYS.mode) === 'true';
@@ -1767,7 +1817,7 @@ function OrthoGroApp() {
     }
   }, [isReadOnlyPartner, activeTab]);
 
-  // Share invites real-time listeners (authenticated only)
+  // Share invites real-time listeners (authenticated only, deferred until after Home hydrates)
   useEffect(() => {
     if (authLoading || !currentUser) {
       setOutgoingInvites([]);
@@ -1776,68 +1826,99 @@ function OrthoGroApp() {
       return;
     }
 
-    const uid = currentUser.uid;
-    const emailLower = (currentUser.email || '').trim().toLowerCase();
+    const immediate =
+      activeTab === 'settings' ||
+      showNotificationsModal ||
+      Boolean(activeSharedWorkspace);
+    const isHomeReady = hydratedOwnerId === activeOwnerId;
+    if (!immediate && !isHomeReady) {
+      return;
+    }
 
-    const outgoingQuery = query(
-      collection(db, 'shareInvites'),
-      where('ownerUid', '==', uid)
-    );
-    const unsubOutgoing = onSnapshot(
-      outgoingQuery,
-      (snap) => {
-        const list: ShareInvite[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<ShareInvite, 'id'>),
-        }));
-        setOutgoingInvites(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'shareInvites')
-    );
-
-    const acceptedQuery = query(
-      collection(db, 'shareInvites'),
-      where('partnerUid', '==', uid)
-    );
-    const unsubAccepted = onSnapshot(
-      acceptedQuery,
-      (snap) => {
-        const list: ShareInvite[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<ShareInvite, 'id'>),
-        }));
-        setAcceptedShareDocs(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'shareInvites')
-    );
-
+    let cancelled = false;
+    let unsubOutgoing = () => {};
+    let unsubAccepted = () => {};
     let unsubIncoming = () => {};
-    if (emailLower) {
-      const incomingQuery = query(
+
+    const attach = () => {
+      if (cancelled) return;
+      const uid = currentUser.uid;
+      const emailLower = (currentUser.email || '').trim().toLowerCase();
+
+      const outgoingQuery = query(
         collection(db, 'shareInvites'),
-        where('targetEmail', '==', emailLower)
+        where('ownerUid', '==', uid)
       );
-      unsubIncoming = onSnapshot(
-        incomingQuery,
+      unsubOutgoing = onSnapshot(
+        outgoingQuery,
         (snap) => {
           const list: ShareInvite[] = snap.docs.map((d) => ({
             id: d.id,
             ...(d.data() as Omit<ShareInvite, 'id'>),
           }));
-          setIncomingEmailInvites(list);
+          setOutgoingInvites(list);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'shareInvites')
       );
-    } else {
-      setIncomingEmailInvites([]);
+
+      const acceptedQuery = query(
+        collection(db, 'shareInvites'),
+        where('partnerUid', '==', uid)
+      );
+      unsubAccepted = onSnapshot(
+        acceptedQuery,
+        (snap) => {
+          const list: ShareInvite[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ShareInvite, 'id'>),
+          }));
+          setAcceptedShareDocs(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'shareInvites')
+      );
+
+      if (emailLower) {
+        const incomingQuery = query(
+          collection(db, 'shareInvites'),
+          where('targetEmail', '==', emailLower)
+        );
+        unsubIncoming = onSnapshot(
+          incomingQuery,
+          (snap) => {
+            const list: ShareInvite[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ShareInvite, 'id'>),
+            }));
+            setIncomingEmailInvites(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'shareInvites')
+        );
+      } else {
+        setIncomingEmailInvites([]);
+      }
+    };
+
+    const timer = immediate ? null : window.setTimeout(attach, 450);
+    if (immediate) {
+      attach();
     }
 
     return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
       unsubOutgoing();
       unsubAccepted();
       unsubIncoming();
     };
-  }, [authLoading, currentUser]);
+  }, [
+    authLoading,
+    currentUser,
+    hydratedOwnerId,
+    activeOwnerId,
+    activeTab,
+    showNotificationsModal,
+    activeSharedWorkspace,
+  ]);
 
   // Firestore real-time listeners for active workspace (own or shared partner)
   useEffect(() => {
@@ -1963,6 +2044,108 @@ function OrthoGroApp() {
       }
     );
 
+    const budgetsQuery = query(
+      collection(db, 'users', uid, 'budgets'),
+      where('ownerId', '==', uid)
+    );
+    const unsubBudgets = onSnapshot(
+      budgetsQuery,
+      (snap) => {
+        const list: BudgetGoal[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<BudgetGoal, 'id'>),
+        }));
+        list.sort((a, b) => a.category.localeCompare(b.category));
+        setBudgetGoals(list);
+        budReady = true;
+        markHydratedIfReady();
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `users/${uid}/budgets`);
+        budReady = true;
+        markHydratedIfReady();
+      }
+    );
+
+    const savingGoalsQuery = query(
+      collection(db, 'users', uid, 'savingGoals'),
+      where('ownerId', '==', uid)
+    );
+    const unsubSavingGoals = onSnapshot(
+      savingGoalsQuery,
+      (snap) => {
+        const list: SavingGoal[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SavingGoal, 'id'>),
+        }));
+        list.sort((a, b) => a.title.localeCompare(b.title));
+        setSavingGoals(list);
+        savReady = true;
+        markHydratedIfReady();
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `users/${uid}/savingGoals`);
+        savReady = true;
+        markHydratedIfReady();
+      }
+    );
+
+    const recurringBillsQuery = query(
+      collection(db, 'users', uid, 'recurringBills'),
+      where('ownerId', '==', uid)
+    );
+    const unsubRecurringBills = onSnapshot(
+      recurringBillsQuery,
+      (snap) => {
+        const list: RecurringBill[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<RecurringBill, 'id'>),
+        }));
+        list.sort((a, b) => a.title.localeCompare(b.title));
+        setRecurringBills(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/recurringBills`)
+    );
+
+    return () => {
+      isCancelled = true;
+      window.clearTimeout(hydrationTimeout);
+      unsubWorkspace();
+      unsubTxs();
+      unsubBudgets();
+      unsubSavingGoals();
+      unsubRecurringBills();
+    };
+  }, [authLoading, currentUser, activeOwnerId]);
+
+  // Trigger lazy subscription for Memos & Notes only when Memo, Settings, Assistant, or Notifications is opened
+  useEffect(() => {
+    if (!activeOwnerId) {
+      setMemoNotesLoadedOwnerId(null);
+      return;
+    }
+    if (
+      activeTab === 'memo' ||
+      activeTab === 'settings' ||
+      isAssistantOpen ||
+      showNotificationsModal
+    ) {
+      setMemoNotesLoadedOwnerId(activeOwnerId);
+    }
+  }, [activeOwnerId, activeTab, isAssistantOpen, showNotificationsModal]);
+
+  // Lazy Firestore real-time listeners for Memos & Notes (skipped during initial Home startup)
+  useEffect(() => {
+    if (
+      authLoading ||
+      !currentUser ||
+      !activeOwnerId ||
+      memoNotesLoadedOwnerId !== activeOwnerId
+    ) {
+      return;
+    }
+
+    const uid = activeOwnerId;
     const memosQuery = query(
       collection(db, 'users', uid, 'memos'),
       where('ownerId', '==', uid)
@@ -2071,81 +2254,11 @@ function OrthoGroApp() {
       (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/notes`)
     );
 
-    const budgetsQuery = query(
-      collection(db, 'users', uid, 'budgets'),
-      where('ownerId', '==', uid)
-    );
-    const unsubBudgets = onSnapshot(
-      budgetsQuery,
-      (snap) => {
-        const list: BudgetGoal[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<BudgetGoal, 'id'>),
-        }));
-        list.sort((a, b) => a.category.localeCompare(b.category));
-        setBudgetGoals(list);
-        budReady = true;
-        markHydratedIfReady();
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, `users/${uid}/budgets`);
-        budReady = true;
-        markHydratedIfReady();
-      }
-    );
-
-    const savingGoalsQuery = query(
-      collection(db, 'users', uid, 'savingGoals'),
-      where('ownerId', '==', uid)
-    );
-    const unsubSavingGoals = onSnapshot(
-      savingGoalsQuery,
-      (snap) => {
-        const list: SavingGoal[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<SavingGoal, 'id'>),
-        }));
-        list.sort((a, b) => a.title.localeCompare(b.title));
-        setSavingGoals(list);
-        savReady = true;
-        markHydratedIfReady();
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, `users/${uid}/savingGoals`);
-        savReady = true;
-        markHydratedIfReady();
-      }
-    );
-
-    const recurringBillsQuery = query(
-      collection(db, 'users', uid, 'recurringBills'),
-      where('ownerId', '==', uid)
-    );
-    const unsubRecurringBills = onSnapshot(
-      recurringBillsQuery,
-      (snap) => {
-        const list: RecurringBill[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<RecurringBill, 'id'>),
-        }));
-        list.sort((a, b) => a.title.localeCompare(b.title));
-        setRecurringBills(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/recurringBills`)
-    );
-
     return () => {
-      isCancelled = true;
-      window.clearTimeout(hydrationTimeout);
-      unsubWorkspace();
-      unsubTxs();
       unsubMemos();
       unsubNotes();
-      unsubBudgets();
-      unsubSavingGoals();
-      unsubRecurringBills();
     };
-  }, [authLoading, currentUser, activeOwnerId]);
+  }, [authLoading, currentUser, activeOwnerId, memoNotesLoadedOwnerId]);
 
   // Derived account options and balances
   const allAccountOptions = useMemo(
@@ -6056,25 +6169,27 @@ function OrthoGroApp() {
           toasts={toasts}
           onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))}
         />
-        <AuthScreen
-          isReturningUser={isReturningUser}
-          lastUserHint={lastUserHint}
-          currency={workspace.currency}
-          onCurrencyChange={handleOnboardingCurrencyChange}
-          onClearLastUserHint={() => {
-            setLastUserHint(null);
-            setIsReturningUser(false);
-            try {
-              localStorage.removeItem(LAST_USER_HINT_STORAGE_KEY);
-              localStorage.removeItem(RETURNING_USER_STORAGE_KEY);
-            } catch {
-              // ignore storage errors
-            }
-          }}
-          onGoogleLogin={handleGoogleLogin}
-          onGuestLogin={handleGuestLogin}
-          isSigningIn={isSigningIn}
-        />
+        <Suspense fallback={<LazyTabFallback />}>
+          <AuthScreen
+            isReturningUser={isReturningUser}
+            lastUserHint={lastUserHint}
+            currency={workspace.currency}
+            onCurrencyChange={handleOnboardingCurrencyChange}
+            onClearLastUserHint={() => {
+              setLastUserHint(null);
+              setIsReturningUser(false);
+              try {
+                localStorage.removeItem(LAST_USER_HINT_STORAGE_KEY);
+                localStorage.removeItem(RETURNING_USER_STORAGE_KEY);
+              } catch {
+                // ignore storage errors
+              }
+            }}
+            onGoogleLogin={handleGoogleLogin}
+            onGuestLogin={handleGuestLogin}
+            isSigningIn={isSigningIn}
+          />
+        </Suspense>
       </LanguageProvider>
     );
   }
@@ -6086,20 +6201,22 @@ function OrthoGroApp() {
           toasts={toasts}
           onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))}
         />
-        <AppPinLockScreen
-          pinLength={pinRecord.length}
-          accountLabel={currentUser?.email || t.appLock.guestModeAccount}
-          isGuest={isGuest || !currentUser}
-          onVerifyPin={async (candidate) => {
-            const ok = await verifyAppPin(pinAccountKey, candidate);
-            if (ok) {
-              setUnlockedAccountKey(pinAccountKey);
-            }
-            return ok;
-          }}
-          onForgotReset={handleForgotPinReset}
-          onSignOutReset={handleSignOutForgotPinReset}
-        />
+        <Suspense fallback={<LazyTabFallback />}>
+          <AppPinLockScreen
+            pinLength={pinRecord.length}
+            accountLabel={currentUser?.email || t.appLock.guestModeAccount}
+            isGuest={isGuest || !currentUser}
+            onVerifyPin={async (candidate) => {
+              const ok = await verifyAppPin(pinAccountKey, candidate);
+              if (ok) {
+                setUnlockedAccountKey(pinAccountKey);
+              }
+              return ok;
+            }}
+            onForgotReset={handleForgotPinReset}
+            onSignOutReset={handleSignOutForgotPinReset}
+          />
+        </Suspense>
       </LanguageProvider>
     );
   }
@@ -6479,62 +6596,67 @@ function OrthoGroApp() {
           )}
 
           {activeTab === 'memo' && (
-            <MemoNotepad
-              memos={memos}
-              notes={notes}
-              expenseCategories={workspace.expenseCategories}
-              expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
-              allAccountOptions={allAccountOptions}
-              wallets={workspace.wallets}
-              savingsList={workspace.savingsList}
-              categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
-              currency={workspace.currency}
-              isReadOnly={isReadOnlyPartner}
-              onAddListItem={handleAddListItem}
-              onAddSubCategory={handleAddSubCategory}
-              onSaveMemo={handleSaveMemo}
-              onDeleteMemo={handleDeleteMemo}
-              onAddMemoAsExpense={handleAddMemoAsExpense}
-              onSaveNote={handleSaveNote}
-              onDeleteNote={handleDeleteNote}
-              onNotify={notify}
-              navigationRequest={memoNavigationRequest}
-              onNoteModalOpenChange={setIsNoteModalOpen}
-              closeNoteModalSeq={closeNoteModalSeq}
-            />
+            <Suspense fallback={<LazyTabFallback />}>
+              <MemoNotepad
+                memos={memos}
+                notes={notes}
+                expenseCategories={workspace.expenseCategories}
+                expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
+                allAccountOptions={allAccountOptions}
+                wallets={workspace.wallets}
+                savingsList={workspace.savingsList}
+                categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
+                currency={workspace.currency}
+                isReadOnly={isReadOnlyPartner}
+                onAddListItem={handleAddListItem}
+                onAddSubCategory={handleAddSubCategory}
+                onSaveMemo={handleSaveMemo}
+                onDeleteMemo={handleDeleteMemo}
+                onAddMemoAsExpense={handleAddMemoAsExpense}
+                onSaveNote={handleSaveNote}
+                onDeleteNote={handleDeleteNote}
+                onNotify={notify}
+                navigationRequest={memoNavigationRequest}
+                onNoteModalOpenChange={setIsNoteModalOpen}
+                closeNoteModalSeq={closeNoteModalSeq}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'calculator' && (
-            <CalculatorView
-              isReadOnly={isReadOnlyPartner}
-              onLogTransaction={(txType, amount) => {
-                if (isReadOnlyPartner) {
-                  notify('info', t.sharing.readOnlyToast);
-                  return;
-                }
-                setPendingRecurringBillId(null);
-                setEntries([
-                  {
-                    ...defaultEntry,
-                    type: txType,
-                    amount: String(amount),
-                    category:
-                      txType === 'income'
-                        ? workspace.incomeCategories[0] || 'Salary'
-                        : workspace.expenseCategories[0] || 'Personal',
-                    subCategory: '',
-                    title: '',
-                  },
-                ]);
-                setTxSubTab('new');
-                setShowTxTypeDrawer(false);
-                setShowTxFormDrawer(true);
-              }}
-            />
+            <Suspense fallback={<LazyTabFallback />}>
+              <CalculatorView
+                isReadOnly={isReadOnlyPartner}
+                onLogTransaction={(txType, amount) => {
+                  if (isReadOnlyPartner) {
+                    notify('info', t.sharing.readOnlyToast);
+                    return;
+                  }
+                  setPendingRecurringBillId(null);
+                  setEntries([
+                    {
+                      ...defaultEntry,
+                      type: txType,
+                      amount: String(amount),
+                      category:
+                        txType === 'income'
+                          ? workspace.incomeCategories[0] || 'Salary'
+                          : workspace.expenseCategories[0] || 'Personal',
+                      subCategory: '',
+                      title: '',
+                    },
+                  ]);
+                  setTxSubTab('new');
+                  setShowTxTypeDrawer(false);
+                  setShowTxFormDrawer(true);
+                }}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'settings' && (
-            <SettingsPanel
+            <Suspense fallback={<LazyTabFallback />}>
+              <SettingsPanel
               settingsView={settingsView}
               setSettingsView={setSettingsView}
               currentUser={currentUser}
@@ -6622,6 +6744,7 @@ function OrthoGroApp() {
                 setShowVideoTutorialModal(true);
               }}
             />
+            </Suspense>
           )}
         </main>
       </div>
@@ -6703,7 +6826,16 @@ function OrthoGroApp() {
         setCustomDateFrom={setCustomDateFrom}
         setCustomDateTo={setCustomDateTo}
         onSelectPeriod={(card, period) => {
-          setFilters((prev) => ({ ...prev, [card]: period }));
+          setFilters((prev) =>
+            card === 'incExp' || card === 'categoryPieChart' || card === 'transactions'
+              ? {
+                  ...prev,
+                  incExp: period,
+                  categoryPieChart: period,
+                  transactions: period,
+                }
+              : { ...prev, [card]: period }
+          );
           setActiveFilterCard(null);
         }}
         onApplyCustom={(card) => {
@@ -6715,7 +6847,16 @@ function OrthoGroApp() {
             notify('error', t.toasts.invalidSavingDateRange);
             return;
           }
-          setFilters((prev) => ({ ...prev, [card]: 'custom' }));
+          setFilters((prev) =>
+            card === 'incExp' || card === 'categoryPieChart' || card === 'transactions'
+              ? {
+                  ...prev,
+                  incExp: 'custom',
+                  categoryPieChart: 'custom',
+                  transactions: 'custom',
+                }
+              : { ...prev, [card]: 'custom' }
+          );
           setActiveFilterCard(null);
         }}
         onClose={() => setActiveFilterCard(null)}
@@ -7156,171 +7297,191 @@ function OrthoGroApp() {
         onClose={() => setEditingStyleTarget(null)}
       />
 
-      <AppPinSetupModal
-        open={showAppLockModal}
-        pinRecord={pinRecord}
-        onClose={() => setShowAppLockModal(false)}
-        onVerifyPin={(candidate) =>
-          pinAccountKey ? verifyAppPin(pinAccountKey, candidate) : Promise.resolve(false)
-        }
-        onSaveNewPin={async (pin) => {
-          if (!pinAccountKey) return;
-          const hadPin = Boolean(pinRecord);
-          await saveAppPin(pinAccountKey, pin, true);
-          setUnlockedAccountKey(pinAccountKey);
-          setPinRecordVersion((v) => v + 1);
-          notify('success', hadPin ? t.appLock.changedToast : t.appLock.enabledToast);
-        }}
-        onDisablePin={() => {
-          if (!pinAccountKey) return;
-          clearAppPin(pinAccountKey);
-          setPinRecordVersion((v) => v + 1);
-          notify('info', t.appLock.disabledToast);
-        }}
-      />
+      {showAppLockModal && (
+        <Suspense fallback={null}>
+          <AppPinSetupModal
+            open={showAppLockModal}
+            pinRecord={pinRecord}
+            onClose={() => setShowAppLockModal(false)}
+            onVerifyPin={(candidate) =>
+              pinAccountKey ? verifyAppPin(pinAccountKey, candidate) : Promise.resolve(false)
+            }
+            onSaveNewPin={async (pin) => {
+              if (!pinAccountKey) return;
+              const hadPin = Boolean(pinRecord);
+              await saveAppPin(pinAccountKey, pin, true);
+              setUnlockedAccountKey(pinAccountKey);
+              setPinRecordVersion((v) => v + 1);
+              notify('success', hadPin ? t.appLock.changedToast : t.appLock.enabledToast);
+            }}
+            onDisablePin={() => {
+              if (!pinAccountKey) return;
+              clearAppPin(pinAccountKey);
+              setPinRecordVersion((v) => v + 1);
+              notify('info', t.appLock.disabledToast);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <ShareAppModal
-        open={showShareAppModal}
-        onNotify={notify}
-        onClose={() => setShowShareAppModal(false)}
-      />
+      {showShareAppModal && (
+        <Suspense fallback={null}>
+          <ShareAppModal
+            open={showShareAppModal}
+            onNotify={notify}
+            onClose={() => setShowShareAppModal(false)}
+          />
+        </Suspense>
+      )}
 
-      <VideoTutorialModal
-        open={showVideoTutorialModal}
-        mode={videoTutorialMode}
-        showSalaryCtaInPlayer={!isReadOnlyPartner && transactions.length === 0}
-        onStartWithSalary={
-          isReadOnlyPartner
-            ? undefined
-            : () => {
-                markTutorialSeenForAccount(currentUser?.uid || 'guest');
-                setShowVideoTutorialModal(false);
-                setPendingRecurringBillId(null);
-                const salaryCategory =
-                  workspace.incomeCategories.find((c) => c.toLowerCase() === 'salary') ||
-                  workspace.incomeCategories[0] ||
-                  'Salary';
-                setEntries([
-                  {
-                    ...defaultEntry,
-                    type: 'income',
-                    category: salaryCategory,
-                    subCategory: '',
-                    title: '',
-                  },
-                ]);
-                setTxSubTab('new');
-                setShowTxTypeDrawer(false);
-                setShowTxFormDrawer(true);
-              }
-        }
-        onWatchVideo={() => {
-          markTutorialSeenForAccount(currentUser?.uid || 'guest');
-          setVideoTutorialMode('player');
-        }}
-        onDismissLater={() => {
-          markTutorialSeenForAccount(currentUser?.uid || 'guest');
-          setShowVideoTutorialModal(false);
-          notify('info', t.tutorial.laterToast);
-        }}
-        onClosePlayer={() => {
-          markTutorialSeenForAccount(currentUser?.uid || 'guest');
-          setShowVideoTutorialModal(false);
-        }}
-      />
+      {showVideoTutorialModal && (
+        <Suspense fallback={null}>
+          <VideoTutorialModal
+            open={showVideoTutorialModal}
+            mode={videoTutorialMode}
+            showSalaryCtaInPlayer={!isReadOnlyPartner && transactions.length === 0}
+            onStartWithSalary={
+              isReadOnlyPartner
+                ? undefined
+                : () => {
+                    markTutorialSeenForAccount(currentUser?.uid || 'guest');
+                    setShowVideoTutorialModal(false);
+                    setPendingRecurringBillId(null);
+                    const salaryCategory =
+                      workspace.incomeCategories.find((c) => c.toLowerCase() === 'salary') ||
+                      workspace.incomeCategories[0] ||
+                      'Salary';
+                    setEntries([
+                      {
+                        ...defaultEntry,
+                        type: 'income',
+                        category: salaryCategory,
+                        subCategory: '',
+                        title: '',
+                      },
+                    ]);
+                    setTxSubTab('new');
+                    setShowTxTypeDrawer(false);
+                    setShowTxFormDrawer(true);
+                  }
+            }
+            onWatchVideo={() => {
+              markTutorialSeenForAccount(currentUser?.uid || 'guest');
+              setVideoTutorialMode('player');
+            }}
+            onDismissLater={() => {
+              markTutorialSeenForAccount(currentUser?.uid || 'guest');
+              setShowVideoTutorialModal(false);
+              notify('info', t.tutorial.laterToast);
+            }}
+            onClosePlayer={() => {
+              markTutorialSeenForAccount(currentUser?.uid || 'guest');
+              setShowVideoTutorialModal(false);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <NotificationsModal
-        open={showNotificationsModal}
-        dueRecurringCount={dueRecurringCount}
-        pendingInvitesCount={pendingIncomingInvites.length}
-        activeTips={activeFeatureTips}
-        onOpenRecurringBills={() => {
-          setShowNotificationsModal(false);
-          openRecurringBillsPage();
-        }}
-        onOpenSharedInvites={() => {
-          setShowNotificationsModal(false);
-          setActiveTab('settings');
-          setSettingsView('shared_access');
-        }}
-        onTriggerTip={(tipId) => {
-          setShowNotificationsModal(false);
-          switch (tipId) {
-            case 'saving_goals':
-              if (!workspace.visibleGrids.budgetGoals) {
-                void updateWorkspace({
-                  visibleGrids: { ...workspace.visibleGrids, budgetGoals: true },
-                });
-              }
-              setEditingSavingGoal(null);
-              setShowSavingGoalsModal(true);
-              break;
-            case 'bazar_memo':
-              markFeatureUsed('bazar_memo');
-              setMemoNavigationRequest((prev) => ({
-                tab: 'memo',
-                seq: (prev?.seq ?? 0) + 1,
-              }));
-              setActiveTab('memo');
-              break;
-            case 'budget_goals':
-              if (!workspace.visibleGrids.budgetGoals) {
-                void updateWorkspace({
-                  visibleGrids: { ...workspace.visibleGrids, budgetGoals: true },
-                });
-              }
-              setEditingBudgetGoal(null);
-              setShowBudgetGoalsModal(true);
-              break;
-            case 'recurring_bills':
+      {showNotificationsModal && (
+        <Suspense fallback={null}>
+          <NotificationsModal
+            open={showNotificationsModal}
+            dueRecurringCount={dueRecurringCount}
+            pendingInvitesCount={pendingIncomingInvites.length}
+            activeTips={activeFeatureTips}
+            onOpenRecurringBills={() => {
+              setShowNotificationsModal(false);
               openRecurringBillsPage();
-              break;
-            case 'floating_assistant':
-              if (!showAssistantButton) {
-                setShowAssistantButton(true);
-                try {
-                  localStorage.setItem('orthogro_show_assistant_v1', 'true');
-                } catch {
-                  // ignore storage errors
-                }
-              }
-              markFeatureUsed('floating_assistant');
-              setIsAssistantOpen(true);
-              break;
-            case 'category_pie_chart':
-              void updateWorkspace({
-                visibleGrids: { ...workspace.visibleGrids, categoryPieChart: true },
-              });
-              setActiveTab('home');
-              break;
-            case 'tax_report':
-              markFeatureUsed('tax_report');
-              setActiveTab('settings');
-              setSettingsView('tax_report');
-              break;
-            case 'shared_access':
-              markFeatureUsed('shared_access');
+            }}
+            onOpenSharedInvites={() => {
+              setShowNotificationsModal(false);
               setActiveTab('settings');
               setSettingsView('shared_access');
-              break;
-          }
-        }}
-        onDismissTip={handleDismissTip}
-        onDismissAllTips={() => {
-          handleDismissAllTips();
-          if (urgentNotificationCount === 0) {
-            setShowNotificationsModal(false);
-          }
-        }}
-        onClose={() => setShowNotificationsModal(false)}
-      />
+            }}
+            onTriggerTip={(tipId) => {
+              setShowNotificationsModal(false);
+              switch (tipId) {
+                case 'saving_goals':
+                  if (!workspace.visibleGrids.budgetGoals) {
+                    void updateWorkspace({
+                      visibleGrids: { ...workspace.visibleGrids, budgetGoals: true },
+                    });
+                  }
+                  setEditingSavingGoal(null);
+                  setShowSavingGoalsModal(true);
+                  break;
+                case 'bazar_memo':
+                  markFeatureUsed('bazar_memo');
+                  setMemoNavigationRequest((prev) => ({
+                    tab: 'memo',
+                    seq: (prev?.seq ?? 0) + 1,
+                  }));
+                  setActiveTab('memo');
+                  break;
+                case 'budget_goals':
+                  if (!workspace.visibleGrids.budgetGoals) {
+                    void updateWorkspace({
+                      visibleGrids: { ...workspace.visibleGrids, budgetGoals: true },
+                    });
+                  }
+                  setEditingBudgetGoal(null);
+                  setShowBudgetGoalsModal(true);
+                  break;
+                case 'recurring_bills':
+                  openRecurringBillsPage();
+                  break;
+                case 'floating_assistant':
+                  if (!showAssistantButton) {
+                    setShowAssistantButton(true);
+                    try {
+                      localStorage.setItem('orthogro_show_assistant_v1', 'true');
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }
+                  markFeatureUsed('floating_assistant');
+                  setIsAssistantOpen(true);
+                  break;
+                case 'category_pie_chart':
+                  void updateWorkspace({
+                    visibleGrids: { ...workspace.visibleGrids, categoryPieChart: true },
+                  });
+                  setActiveTab('home');
+                  break;
+                case 'tax_report':
+                  markFeatureUsed('tax_report');
+                  setActiveTab('settings');
+                  setSettingsView('tax_report');
+                  break;
+                case 'shared_access':
+                  markFeatureUsed('shared_access');
+                  setActiveTab('settings');
+                  setSettingsView('shared_access');
+                  break;
+              }
+            }}
+            onDismissTip={handleDismissTip}
+            onDismissAllTips={() => {
+              handleDismissAllTips();
+              if (urgentNotificationCount === 0) {
+                setShowNotificationsModal(false);
+              }
+            }}
+            onClose={() => setShowNotificationsModal(false)}
+          />
+        </Suspense>
+      )}
 
-      <MilestoneModal
-        milestone={activeMilestone}
-        currency={workspace.currency}
-        onNotify={notify}
-        onClose={() => setActiveMilestone(null)}
-      />
+      {activeMilestone && (
+        <Suspense fallback={null}>
+          <MilestoneModal
+            milestone={activeMilestone}
+            currency={workspace.currency}
+            onNotify={notify}
+            onClose={() => setActiveMilestone(null)}
+          />
+        </Suspense>
+      )}
 
       <ConfirmModal dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
 
@@ -7355,125 +7516,133 @@ function OrthoGroApp() {
         onClose={() => setShowTxTypeDrawer(false)}
       />
 
-      <TransactionForm
-        open={showTxFormDrawer}
-        entries={entries}
-        setEntries={setEntries}
-        defaultEntry={defaultEntry}
-        allAccountOptions={allAccountOptions}
-        wallets={workspace.wallets}
-        savingsList={workspace.savingsList}
-        expenseCategories={workspace.expenseCategories}
-        incomeCategories={workspace.incomeCategories}
-        expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
-        categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
-        currency={workspace.currency}
-        activeSubTab={txSubTab}
-        onSubTabChange={setTxSubTab}
-        recurringBills={recurringBills}
-        dueRecurringCount={dueRecurringCount}
-        isReadOnly={isReadOnlyPartner}
-        onAddListItem={handleAddListItem}
-        onAddSubCategory={handleAddSubCategory}
-        onSaveRecurringBill={handleSaveRecurringBill}
-        onDeleteRecurringBill={handleDeleteRecurringBill}
-        onOneTapLogRecurringBill={handleOneTapLogRecurringBill}
-        onAdjustAndLogRecurringBill={handleAdjustAndLogRecurringBill}
-        onOpenTypeDrawer={() => {
-          setShowTxFormDrawer(false);
-          setShowTxTypeDrawer(true);
-        }}
-        onSubmit={handleSubmitTransactions}
-        onCancel={() => {
-          setPendingRecurringBillId(null);
-          setEntries([defaultEntry]);
-          setTxSubTab('new');
-          setShowTxFormDrawer(false);
-          if (activeTab === 'transactions') {
-            setActiveTab('home');
-          }
-        }}
-      />
+      {showTxFormDrawer && (
+        <Suspense fallback={null}>
+          <TransactionForm
+            open={showTxFormDrawer}
+            entries={entries}
+            setEntries={setEntries}
+            defaultEntry={defaultEntry}
+            allAccountOptions={allAccountOptions}
+            wallets={workspace.wallets}
+            savingsList={workspace.savingsList}
+            expenseCategories={workspace.expenseCategories}
+            incomeCategories={workspace.incomeCategories}
+            expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
+            categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
+            currency={workspace.currency}
+            activeSubTab={txSubTab}
+            onSubTabChange={setTxSubTab}
+            recurringBills={recurringBills}
+            dueRecurringCount={dueRecurringCount}
+            isReadOnly={isReadOnlyPartner}
+            onAddListItem={handleAddListItem}
+            onAddSubCategory={handleAddSubCategory}
+            onSaveRecurringBill={handleSaveRecurringBill}
+            onDeleteRecurringBill={handleDeleteRecurringBill}
+            onOneTapLogRecurringBill={handleOneTapLogRecurringBill}
+            onAdjustAndLogRecurringBill={handleAdjustAndLogRecurringBill}
+            onOpenTypeDrawer={() => {
+              setShowTxFormDrawer(false);
+              setShowTxTypeDrawer(true);
+            }}
+            onSubmit={handleSubmitTransactions}
+            onCancel={() => {
+              setPendingRecurringBillId(null);
+              setEntries([defaultEntry]);
+              setTxSubTab('new');
+              setShowTxFormDrawer(false);
+              if (activeTab === 'transactions') {
+                setActiveTab('home');
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
-      <AssistantDrawer
-        isOpen={isAssistantOpen}
-        onOpenChange={setIsAssistantOpen}
-        showButton={
-          showAssistantButton &&
-          !showCustomizeModal &&
-          !activeFilterCard &&
-          !drilldownType &&
-          !historyModalItem &&
-          !resolvingTx &&
-          !walletToCorrect &&
-          !editingItem &&
-          !addingAccountType &&
-          !mergeCategoryTarget &&
-          !accountToDelete &&
-          !showBudgetGoalsModal &&
-          !showSavingGoalsModal &&
-          !goalsOverviewTab &&
-          !showRecurringBillsModal &&
-          !showNotificationsModal &&
-          !showAppLockModal &&
-          !showShareAppModal &&
-          !showVideoTutorialModal &&
-          !showTxTypeDrawer &&
-          !showTxFormDrawer &&
-          !activeMilestone &&
-          !editingStyleTarget &&
-          !confirmDialog
-        }
-        isReadOnlyPartner={isReadOnlyPartner}
-        transactions={transactions}
-        wallets={workspace.wallets}
-        savingsList={workspace.savingsList}
-        allAccountOptions={allAccountOptions}
-        walletBalances={walletBalances}
-        netWorth={assistantNetWorth}
-        expenseCategories={workspace.expenseCategories}
-        incomeCategories={workspace.incomeCategories}
-        expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
-        categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
-        defaultEntry={defaultEntry}
-        currency={workspace.currency}
-        onAddListItem={handleAddListItem}
-        onAddSubCategory={handleAddSubCategory}
-        onSaveTransactions={(drafts) => saveTransactionDrafts(drafts, false)}
-        onOpenTransactionsInForm={(drafts) => {
-          setEntries(drafts);
-          setTxSubTab('new');
-          setShowTxFormDrawer(true);
-        }}
-        onSaveMemo={(memoData) => handleSaveMemo(memoData)}
-        onAddMemoAsExpense={handleAddMemoAsExpense}
-        onSaveNote={(noteData) => handleSaveNote(noteData)}
-        onNotify={notify}
-        onNavigateAfterSave={(target) => {
-          if (target === 'recent_transactions') {
-            setActiveTab('home');
-            window.setTimeout(() => {
-              document
-                .getElementById('recent-transactions-section')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 90);
-          } else if (target === 'saved_memos') {
-            setMemoNavigationRequest((prev) => ({
-              tab: 'memo',
-              scrollToSaved: true,
-              seq: (prev?.seq || 0) + 1,
-            }));
-            setActiveTab('memo');
-          } else if (target === 'saved_notes') {
-            setMemoNavigationRequest((prev) => ({
-              tab: 'notepad',
-              scrollToSaved: false,
-              seq: (prev?.seq || 0) + 1,
-            }));
-            setActiveTab('memo');
-          }
-        }}
-      />
+      {(isAssistantOpen || showAssistantButton) && (
+        <Suspense fallback={null}>
+          <AssistantDrawer
+            isOpen={isAssistantOpen}
+            onOpenChange={setIsAssistantOpen}
+            showButton={
+              showAssistantButton &&
+              !showCustomizeModal &&
+              !activeFilterCard &&
+              !drilldownType &&
+              !historyModalItem &&
+              !resolvingTx &&
+              !walletToCorrect &&
+              !editingItem &&
+              !addingAccountType &&
+              !mergeCategoryTarget &&
+              !accountToDelete &&
+              !showBudgetGoalsModal &&
+              !showSavingGoalsModal &&
+              !goalsOverviewTab &&
+              !showRecurringBillsModal &&
+              !showNotificationsModal &&
+              !showAppLockModal &&
+              !showShareAppModal &&
+              !showVideoTutorialModal &&
+              !showTxTypeDrawer &&
+              !showTxFormDrawer &&
+              !activeMilestone &&
+              !editingStyleTarget &&
+              !confirmDialog
+            }
+            isReadOnlyPartner={isReadOnlyPartner}
+            transactions={transactions}
+            wallets={workspace.wallets}
+            savingsList={workspace.savingsList}
+            allAccountOptions={allAccountOptions}
+            walletBalances={walletBalances}
+            netWorth={assistantNetWorth}
+            expenseCategories={workspace.expenseCategories}
+            incomeCategories={workspace.incomeCategories}
+            expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
+            categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
+            defaultEntry={defaultEntry}
+            currency={workspace.currency}
+            onAddListItem={handleAddListItem}
+            onAddSubCategory={handleAddSubCategory}
+            onSaveTransactions={(drafts) => saveTransactionDrafts(drafts, false)}
+            onOpenTransactionsInForm={(drafts) => {
+              setEntries(drafts);
+              setTxSubTab('new');
+              setShowTxFormDrawer(true);
+            }}
+            onSaveMemo={(memoData) => handleSaveMemo(memoData)}
+            onAddMemoAsExpense={handleAddMemoAsExpense}
+            onSaveNote={(noteData) => handleSaveNote(noteData)}
+            onNotify={notify}
+            onNavigateAfterSave={(target) => {
+              if (target === 'recent_transactions') {
+                setActiveTab('home');
+                window.setTimeout(() => {
+                  document
+                    .getElementById('recent-transactions-section')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 90);
+              } else if (target === 'saved_memos') {
+                setMemoNavigationRequest((prev) => ({
+                  tab: 'memo',
+                  scrollToSaved: true,
+                  seq: (prev?.seq || 0) + 1,
+                }));
+                setActiveTab('memo');
+              } else if (target === 'saved_notes') {
+                setMemoNavigationRequest((prev) => ({
+                  tab: 'notepad',
+                  scrollToSaved: false,
+                  seq: (prev?.seq || 0) + 1,
+                }));
+                setActiveTab('memo');
+              }
+            }}
+          />
+        </Suspense>
+      )}
       </div>
     </LanguageProvider>
   );

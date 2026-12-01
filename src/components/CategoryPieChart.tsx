@@ -127,7 +127,7 @@ export const CategoryPieChart: React.FC<CategoryPieChartProps> = ({
           dwellTimer = null;
         }
       },
-      { threshold: 0.45, rootMargin: '0px 0px -72px 0px' }
+      { threshold: 0.2, rootMargin: '0px 0px -72px 0px' }
     );
     observer.observe(node);
     return () => {
