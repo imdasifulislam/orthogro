@@ -427,11 +427,6 @@ input[type='number'] {
   will-change: opacity, transform;
 }
 
-.animate-pie-card-entry {
-  animation: goalCardEntry 480ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
-  will-change: opacity, transform;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .animate-pie-sweep,
   .animate-pie-center,
@@ -447,7 +442,6 @@ input[type='number'] {
   .goal-bar-fill::after,
   .animate-goal-card-1,
   .animate-goal-card-2,
-  .animate-pie-card-entry,
   .onboard-progress-fill::after,
   .onboard-progress-tip,
   .animate-onboard-pct-pop {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -568,33 +569,31 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   );
   const [goalsCardsSettled, setGoalsCardsSettled] = useState(goalsCardsEntered);
-  const [pieCardEntered, setPieCardEntered] = useState(
-    () =>
-      typeof window === 'undefined' ||
-      !('IntersectionObserver' in window) ||
-      (typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  );
-  const [pieCardSettled, setPieCardSettled] = useState(pieCardEntered);
   const [showNetWorthTrendNote, setShowNetWorthTrendNote] = useState(false);
+  const [showIncExpInsightNote, setShowIncExpInsightNote] = useState(false);
+  const [quickBalanceTab, setQuickBalanceTab] = useState<
+    'wallets' | 'savings' | 'lendBorrow' | null
+  >(null);
   const goalsCardRef = useRef<HTMLDivElement | null>(null);
-  const pieCardRef = useRef<HTMLDivElement | null>(null);
   const netWorthCardRef = useRef<HTMLDivElement | null>(null);
-  const [pieMonthOffset, setPieMonthOffset] = useState(0);
-  const [pieYearOffset, setPieYearOffset] = useState(0);
-  const [pieCustomOffset, setPieCustomOffset] = useState(0);
+  const [periodMonthOffset, setPeriodMonthOffset] = useState(0);
+  const [periodYearOffset, setPeriodYearOffset] = useState(0);
+  const [periodCustomOffset, setPeriodCustomOffset] = useState(0);
   const [pieSwipeX, setPieSwipeX] = useState(0);
   const [isSwipingPie, setIsSwipingPie] = useState(false);
-  const [txMonthOffset, setTxMonthOffset] = useState(0);
-  const [txYearOffset, setTxYearOffset] = useState(0);
-  const [txCustomOffset, setTxCustomOffset] = useState(0);
   const [txSwipeX, setTxSwipeX] = useState(0);
   const [isSwipingTx, setIsSwipingTx] = useState(false);
-  const [incExpMonthOffset, setIncExpMonthOffset] = useState(0);
-  const [incExpYearOffset, setIncExpYearOffset] = useState(0);
-  const [incExpCustomOffset, setIncExpCustomOffset] = useState(0);
   const [incExpSwipeX, setIncExpSwipeX] = useState(0);
   const [isSwipingIncExp, setIsSwipingIncExp] = useState(false);
+  const [quickSheetSwipeX, setQuickSheetSwipeX] = useState(0);
+  const [isSwipingQuickSheet, setIsSwipingQuickSheet] = useState(false);
+  const quickSheetSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    axis: 'horizontal' | 'vertical' | null;
+    dragging: boolean;
+  }>({ startX: 0, startY: 0, axis: null, dragging: false });
+  const didQuickSheetSwipeRef = useRef(false);
   const [activeExpenseChartCategory, setActiveExpenseChartCategory] = useState<string | null>(null);
   const [activeIncomeChartCategory, setActiveIncomeChartCategory] = useState<string | null>(null);
   const pieSwipeRef = useRef<{
@@ -781,33 +780,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return () => window.clearTimeout(timer);
   }, [goalsCardsEntered, goalsCardsSettled]);
 
-  useEffect(() => {
-    if (pieCardEntered || !visibleGrids.categoryPieChart) return;
-    const el = pieCardRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setPieCardEntered(true);
-      setPieCardSettled(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          requestAnimationFrame(() => setPieCardEntered(true));
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.08, rootMargin: '0px 0px -12px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [pieCardEntered, visibleGrids.categoryPieChart]);
-
-  useEffect(() => {
-    if (!pieCardEntered || pieCardSettled) return;
-    const timer = window.setTimeout(() => setPieCardSettled(true), 560);
-    return () => window.clearTimeout(timer);
-  }, [pieCardEntered, pieCardSettled]);
-
   const handlePressEnd = () => {
     if (pressTimerRef.current !== null) {
       window.clearTimeout(pressTimerRef.current);
@@ -859,31 +831,27 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
   };
 
+  // Shared period filter across Income-Expense, Category Pie Chart & Recent Transactions
+  const sharedActivityFilter = filters.incExp;
+
+  const primaryFilterCard: 'incExp' | 'categoryPieChart' | 'transactions' = visibleGrids.incExp
+    ? 'incExp'
+    : gridOrder.find(
+        (k): k is 'categoryPieChart' | 'transactions' =>
+          (k === 'categoryPieChart' || k === 'transactions') && visibleGrids[k]
+      ) ?? 'incExp';
+
   useEffect(() => {
-    setPieCustomOffset(0);
-    setIncExpCustomOffset(0);
-    setTxCustomOffset(0);
+    setPeriodCustomOffset(0);
   }, [customDateFrom, customDateTo]);
 
   useEffect(() => {
-    setIncExpMonthOffset(0);
-    setIncExpYearOffset(0);
-    setIncExpCustomOffset(0);
-  }, [filters.incExp]);
-
-  useEffect(() => {
-    setPieMonthOffset(0);
-    setPieYearOffset(0);
-    setPieCustomOffset(0);
+    setPeriodMonthOffset(0);
+    setPeriodYearOffset(0);
+    setPeriodCustomOffset(0);
     setPieLegendExpanded(false);
-  }, [filters.categoryPieChart]);
-
-  useEffect(() => {
-    setTxMonthOffset(0);
-    setTxYearOffset(0);
-    setTxCustomOffset(0);
     setOpenTxId(null);
-  }, [filters.transactions]);
+  }, [sharedActivityFilter]);
 
   useEffect(() => {
     setPieLegendExpanded(false);
@@ -893,33 +861,35 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     setActiveExpenseChartCategory(null);
     setActiveIncomeChartCategory(null);
   }, [
-    filters.categoryPieChart,
-    pieMonthOffset,
-    pieYearOffset,
-    pieCustomOffset,
+    sharedActivityFilter,
+    periodMonthOffset,
+    periodYearOffset,
+    periodCustomOffset,
     customDateFrom,
     customDateTo,
   ]);
 
-  const canSwipeTx =
-    filters.transactions === 'monthly' ||
-    filters.transactions === 'yearly' ||
-    (filters.transactions === 'custom' && Boolean(customDateFrom && customDateTo));
+  const canSwipePeriod =
+    sharedActivityFilter === 'monthly' ||
+    sharedActivityFilter === 'yearly' ||
+    (sharedActivityFilter === 'custom' && Boolean(customDateFrom && customDateTo));
 
-  const stepTxPeriod = (step: -1 | 1) => {
+  const stepSharedPeriod = (step: -1 | 1) => {
     setOpenTxId(null);
-    if (filters.transactions === 'monthly') {
-      setTxMonthOffset((prev) => prev + step);
-    } else if (filters.transactions === 'yearly') {
-      setTxYearOffset((prev) => prev + step);
-    } else if (filters.transactions === 'custom') {
-      setTxCustomOffset((prev) => prev + step);
+    setActiveExpenseChartCategory(null);
+    setActiveIncomeChartCategory(null);
+    if (sharedActivityFilter === 'monthly') {
+      setPeriodMonthOffset((prev) => prev + step);
+    } else if (sharedActivityFilter === 'yearly') {
+      setPeriodYearOffset((prev) => prev + step);
+    } else if (sharedActivityFilter === 'custom') {
+      setPeriodCustomOffset((prev) => prev + step);
     }
   };
 
   const handleTxSwipeStart = (clientX: number, clientY: number) => {
     didTxSwipeRef.current = false;
-    if (!canSwipeTx) return;
+    if (!canSwipePeriod) return;
     txSwipeRef.current = {
       startX: clientX,
       startY: clientY,
@@ -955,9 +925,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
     if (state.axis === 'x') {
       if (txSwipeX > 36) {
-        stepTxPeriod(-1);
+        stepSharedPeriod(-1);
       } else if (txSwipeX < -36) {
-        stepTxPeriod(1);
+        stepSharedPeriod(1);
       }
     }
     state.axis = null;
@@ -969,14 +939,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
   };
 
-  const canSwipeIncExp =
-    filters.incExp === 'monthly' ||
-    filters.incExp === 'yearly' ||
-    (filters.incExp === 'custom' && Boolean(customDateFrom && customDateTo));
-
   const handleIncExpSwipeStart = (clientX: number, clientY: number) => {
     didIncExpSwipeRef.current = false;
-    if (!canSwipeIncExp) return;
+    if (!canSwipePeriod) return;
     incExpSwipeRef.current = {
       startX: clientX,
       startY: clientY,
@@ -1013,13 +978,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     if (state.axis === 'x') {
       const step = incExpSwipeX > 36 ? -1 : incExpSwipeX < -36 ? 1 : 0;
       if (step !== 0) {
-        if (filters.incExp === 'monthly') {
-          setIncExpMonthOffset((prev) => prev + step);
-        } else if (filters.incExp === 'yearly') {
-          setIncExpYearOffset((prev) => prev + step);
-        } else if (filters.incExp === 'custom') {
-          setIncExpCustomOffset((prev) => prev + step);
-        }
+        stepSharedPeriod(step);
       }
     }
     state.axis = null;
@@ -1031,14 +990,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
   };
 
-  const canSwipePie =
-    filters.categoryPieChart === 'monthly' ||
-    filters.categoryPieChart === 'yearly' ||
-    (filters.categoryPieChart === 'custom' && Boolean(customDateFrom && customDateTo));
-
   const handlePieSwipeStart = (clientX: number, clientY: number) => {
     didPieSwipeRef.current = false;
-    if (!canSwipePie) return;
+    if (!canSwipePeriod) return;
     pieSwipeRef.current = {
       startX: clientX,
       startY: clientY,
@@ -1075,15 +1029,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     if (state.axis === 'x') {
       const step = pieSwipeX > 36 ? -1 : pieSwipeX < -36 ? 1 : 0;
       if (step !== 0) {
-        setActiveExpenseChartCategory(null);
-        setActiveIncomeChartCategory(null);
-        if (filters.categoryPieChart === 'monthly') {
-          setPieMonthOffset((prev) => prev + step);
-        } else if (filters.categoryPieChart === 'yearly') {
-          setPieYearOffset((prev) => prev + step);
-        } else if (filters.categoryPieChart === 'custom') {
-          setPieCustomOffset((prev) => prev + step);
-        }
+        stepSharedPeriod(step);
       }
     }
     state.axis = null;
@@ -1094,6 +1040,84 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       }, 0);
     }
   };
+
+  useEffect(() => {
+    if (!quickBalanceTab) {
+      setQuickSheetSwipeX(0);
+      setIsSwipingQuickSheet(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQuickBalanceTab(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [quickBalanceTab]);
+
+  const QUICK_BALANCE_TABS = ['wallets', 'savings', 'lendBorrow'] as const;
+
+  const handleQuickSheetSwipeStart = (clientX: number, clientY: number) => {
+    quickSheetSwipeRef.current = {
+      startX: clientX,
+      startY: clientY,
+      axis: null,
+      dragging: true,
+    };
+    didQuickSheetSwipeRef.current = false;
+  };
+
+  const handleQuickSheetSwipeMove = (clientX: number, clientY: number) => {
+    const state = quickSheetSwipeRef.current;
+    if (!state.dragging || !quickBalanceTab) return;
+    const dx = clientX - state.startX;
+    const dy = clientY - state.startY;
+    if (!state.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      state.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'horizontal' : 'vertical';
+    }
+    if (state.axis === 'horizontal') {
+      didQuickSheetSwipeRef.current = true;
+      setIsSwipingQuickSheet(true);
+      const tabIdx = QUICK_BALANCE_TABS.indexOf(quickBalanceTab);
+      const atEdge =
+        (tabIdx === 0 && dx > 0) ||
+        (tabIdx === QUICK_BALANCE_TABS.length - 1 && dx < 0);
+      const damped = atEdge ? dx * 0.25 : dx * 0.65;
+      setQuickSheetSwipeX(Math.max(-90, Math.min(90, damped)));
+    }
+  };
+
+  const handleQuickSheetSwipeEnd = () => {
+    const state = quickSheetSwipeRef.current;
+    if (!state.dragging) return;
+    state.dragging = false;
+    if (state.axis === 'horizontal' && quickBalanceTab) {
+      const tabIdx = QUICK_BALANCE_TABS.indexOf(quickBalanceTab);
+      if (quickSheetSwipeX < -32 && tabIdx < QUICK_BALANCE_TABS.length - 1) {
+        setQuickBalanceTab(QUICK_BALANCE_TABS[tabIdx + 1]);
+      } else if (quickSheetSwipeX > 32 && tabIdx > 0) {
+        setQuickBalanceTab(QUICK_BALANCE_TABS[tabIdx - 1]);
+      }
+      window.setTimeout(() => {
+        didQuickSheetSwipeRef.current = false;
+      }, 60);
+    }
+    state.axis = null;
+    setIsSwipingQuickSheet(false);
+    setQuickSheetSwipeX(0);
+  };
+
+  const activeDebtItems = useMemo(() => {
+    const items: Array<{ tx: Transaction; due: number }> = [];
+    transactions.forEach((tx) => {
+      if ((tx.type === 'lend' || tx.type === 'borrow') && !tx.resolved) {
+        const due = tx.remainingBalance !== undefined ? tx.remainingBalance : tx.amount;
+        if (due > 0) items.push({ tx, due });
+      }
+    });
+    items.sort((a, b) => b.due - a.due);
+    return items;
+  }, [transactions]);
 
   const metrics = useMemo(() => {
     const now = new Date();
@@ -1184,6 +1208,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const incExpSummary = useMemo(() => {
     const now = new Date();
+    const todayISO = getTodayISO();
+    const todayDate = parseLocalDate(todayISO);
     const locale = lang === 'bn' ? 'bn-BD' : 'en-US';
     let filteredTxs: Transaction[] = [];
     let periodTitle = '';
@@ -1191,10 +1217,28 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     let todayPct: number | null = null;
     let isCurrentMonthView = false;
 
-    if (filters.incExp === 'monthly') {
-      const targetDate = new Date(now.getFullYear(), now.getMonth() + incExpMonthOffset, 1);
+    let isActivePeriod = false;
+    let isFuturePeriod = false;
+    let elapsedDays = 0;
+    let daysLeftIncludingToday = 0;
+    let daysAfterToday = 0;
+
+    let curCompareExpense = 0;
+    let prevCompareExpense = 0;
+    let compareLabel = '';
+    let compareDetailRange = '';
+
+    const getTxExpense = (tx: Transaction): number => {
+      if (tx.type === 'expense') return tx.amount;
+      if (tx.type === 'adjustment' && tx.amount < 0) return Math.abs(tx.amount);
+      return 0;
+    };
+
+    if (sharedActivityFilter === 'monthly') {
+      const targetDate = new Date(now.getFullYear(), now.getMonth() + periodMonthOffset, 1);
       const targetMonth = targetDate.getMonth();
       const targetYear = targetDate.getFullYear();
+      const daysInMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
 
       filteredTxs = transactions.filter((tx) => {
         if (!tx.rawDate) return false;
@@ -1206,14 +1250,63 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         month: 'long',
         year: 'numeric',
       });
-      headerBadge = getMonthBadgeLabel(incExpMonthOffset, periodTitle, t);
-      if (incExpMonthOffset === 0) {
+      headerBadge = getMonthBadgeLabel(periodMonthOffset, periodTitle, t);
+      isActivePeriod = periodMonthOffset === 0;
+      isFuturePeriod = periodMonthOffset > 0;
+
+      if (isActivePeriod) {
         isCurrentMonthView = true;
-        const daysInMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
-        todayPct = Math.min(100, Math.max(0, (now.getDate() / daysInMonth) * 100));
+        const dayOfMonth = now.getDate();
+        todayPct = Math.min(100, Math.max(0, (dayOfMonth / daysInMonth) * 100));
+        elapsedDays = dayOfMonth;
+        daysLeftIncludingToday = Math.max(1, daysInMonth - dayOfMonth + 1);
+        daysAfterToday = Math.max(0, daysInMonth - dayOfMonth);
+      } else if (!isFuturePeriod) {
+        elapsedDays = daysInMonth;
       }
-    } else if (filters.incExp === 'yearly') {
-      const targetYear = now.getFullYear() + incExpYearOffset;
+
+      if (!isFuturePeriod) {
+        const prevDate = new Date(targetYear, targetMonth - 1, 1);
+        const prevMonth = prevDate.getMonth();
+        const prevYear = prevDate.getFullYear();
+        const prevDaysInMonth = new Date(prevYear, prevMonth + 1, 0).getDate();
+        const curCutoffDay = isActivePeriod ? now.getDate() : daysInMonth;
+        const prevCutoffDay = isActivePeriod
+          ? Math.min(now.getDate(), prevDaysInMonth)
+          : prevDaysInMonth;
+
+        transactions.forEach((tx) => {
+          if (!tx.rawDate) return;
+          const exp = getTxExpense(tx);
+          if (exp <= 0) return;
+          const d = parseLocalDate(tx.rawDate);
+          if (d.getFullYear() === targetYear && d.getMonth() === targetMonth) {
+            if (d.getDate() <= curCutoffDay) curCompareExpense += exp;
+          } else if (d.getFullYear() === prevYear && d.getMonth() === prevMonth) {
+            if (d.getDate() <= prevCutoffDay) prevCompareExpense += exp;
+          }
+        });
+
+        const curShortMonth = targetDate.toLocaleDateString(locale, { month: 'short' });
+        const prevShortMonth = prevDate.toLocaleDateString(locale, { month: 'short' });
+        compareLabel = isActivePeriod
+          ? t.dashboard.vsLastMonth
+          : lang === 'bn'
+          ? `${prevShortMonth}-এর চেয়ে`
+          : `vs ${prevShortMonth}`;
+        compareDetailRange = isActivePeriod
+          ? `${curShortMonth} 1–${curCutoffDay} vs ${prevShortMonth} 1–${prevCutoffDay}`
+          : `${curShortMonth} vs ${prevShortMonth}`;
+      }
+    } else if (sharedActivityFilter === 'yearly') {
+      const targetYear = now.getFullYear() + periodYearOffset;
+      const startOfYear = new Date(targetYear, 0, 1);
+      const endOfYear = new Date(targetYear + 1, 0, 1);
+      const daysInYear = Math.max(
+        1,
+        Math.round((endOfYear.getTime() - startOfYear.getTime()) / 86400000)
+      );
+
       filteredTxs = transactions.filter((tx) => {
         if (!tx.rawDate) return false;
         return parseLocalDate(tx.rawDate).getFullYear() === targetYear;
@@ -1224,16 +1317,52 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       });
       periodTitle =
         lang === 'bn' ? `জানুয়ারি – ডিসেম্বর ${yearDisplay}` : `Jan – Dec ${yearDisplay}`;
-      headerBadge = incExpYearOffset === 0 ? t.common.thisYear : yearDisplay;
-      if (incExpYearOffset === 0) {
-        const startOfYear = new Date(targetYear, 0, 1);
-        const endOfYear = new Date(targetYear + 1, 0, 1);
-        const dayOfYear = Math.floor((now.getTime() - startOfYear.getTime()) / 86400000) + 1;
-        const daysInYear = Math.max(1, Math.round((endOfYear.getTime() - startOfYear.getTime()) / 86400000));
+      headerBadge = periodYearOffset === 0 ? t.common.thisYear : yearDisplay;
+      isActivePeriod = periodYearOffset === 0;
+      isFuturePeriod = periodYearOffset > 0;
+
+      const dayOfYear = Math.floor((now.getTime() - startOfYear.getTime()) / 86400000) + 1;
+      if (isActivePeriod) {
         todayPct = Math.min(100, Math.max(0, (dayOfYear / daysInYear) * 100));
+        elapsedDays = Math.max(1, dayOfYear);
+        daysLeftIncludingToday = Math.max(1, daysInYear - dayOfYear + 1);
+        daysAfterToday = Math.max(0, daysInYear - dayOfYear);
+      } else if (!isFuturePeriod) {
+        elapsedDays = daysInYear;
       }
-    } else if (filters.incExp === 'custom' && customDateFrom && customDateTo) {
-      const { from, to } = getShiftedCustomRange(customDateFrom, customDateTo, incExpCustomOffset);
+
+      if (!isFuturePeriod) {
+        const prevYear = targetYear - 1;
+        const prevStart = new Date(prevYear, 0, 1);
+        const curCutoffDay = isActivePeriod ? dayOfYear : daysInYear;
+
+        transactions.forEach((tx) => {
+          if (!tx.rawDate) return;
+          const exp = getTxExpense(tx);
+          if (exp <= 0) return;
+          const d = parseLocalDate(tx.rawDate);
+          const y = d.getFullYear();
+          if (y === targetYear) {
+            const doy = Math.floor((d.getTime() - startOfYear.getTime()) / 86400000) + 1;
+            if (doy <= curCutoffDay) curCompareExpense += exp;
+          } else if (y === prevYear) {
+            const doy = Math.floor((d.getTime() - prevStart.getTime()) / 86400000) + 1;
+            if (!isActivePeriod || doy <= curCutoffDay) prevCompareExpense += exp;
+          }
+        });
+
+        const prevYearDisplay = new Date(prevYear, 0, 1).toLocaleDateString(locale, {
+          year: 'numeric',
+        });
+        compareLabel = isActivePeriod
+          ? t.dashboard.vsLastYear
+          : lang === 'bn'
+          ? `${prevYearDisplay}-এর চেয়ে`
+          : `vs ${prevYearDisplay}`;
+        compareDetailRange = `${yearDisplay} vs ${prevYearDisplay}`;
+      }
+    } else if (sharedActivityFilter === 'custom' && customDateFrom && customDateTo) {
+      const { from, to } = getShiftedCustomRange(customDateFrom, customDateTo, periodCustomOffset);
       filteredTxs = transactions.filter(
         (tx) => !tx.rawDate || (tx.rawDate >= from && tx.rawDate <= to)
       );
@@ -1242,60 +1371,130 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           ? formatDisplayDate(from, lang)
           : `${formatDisplayDate(from, lang)} – ${formatDisplayDate(to, lang)}`;
       headerBadge = formatShortRangeLabel(from, to, lang);
-      const todayISO = getTodayISO();
-      if (todayISO >= from && todayISO <= to) {
-        const fromDate = parseLocalDate(from);
-        const toDate = parseLocalDate(to);
-        const todayDate = parseLocalDate(todayISO);
-        const totalDays = Math.max(
-          1,
-          Math.round((toDate.getTime() - fromDate.getTime()) / 86400000) + 1
-        );
-        const elapsedDays = Math.max(
+
+      const fromDate = parseLocalDate(from);
+      const toDate = parseLocalDate(to);
+      const totalDays = Math.max(
+        1,
+        Math.round((toDate.getTime() - fromDate.getTime()) / 86400000) + 1
+      );
+      isActivePeriod = todayISO >= from && todayISO <= to;
+      isFuturePeriod = todayISO < from;
+
+      if (isActivePeriod) {
+        elapsedDays = Math.max(
           1,
           Math.round((todayDate.getTime() - fromDate.getTime()) / 86400000) + 1
         );
+        daysLeftIncludingToday = Math.max(
+          1,
+          Math.round((toDate.getTime() - todayDate.getTime()) / 86400000) + 1
+        );
+        daysAfterToday = Math.max(0, daysLeftIncludingToday - 1);
         todayPct = Math.min(100, Math.max(0, (elapsedDays / totalDays) * 100));
+      } else if (!isFuturePeriod) {
+        elapsedDays = totalDays;
+      }
+
+      if (!isFuturePeriod) {
+        const prevRange = getShiftedCustomRange(
+          customDateFrom,
+          customDateTo,
+          periodCustomOffset - 1
+        );
+        const prevFromDate = parseLocalDate(prevRange.from);
+        const cutoffDays = isActivePeriod ? elapsedDays : totalDays;
+
+        transactions.forEach((tx) => {
+          if (!tx.rawDate) return;
+          const exp = getTxExpense(tx);
+          if (exp <= 0) return;
+          if (tx.rawDate >= from && tx.rawDate <= to) {
+            const d = parseLocalDate(tx.rawDate);
+            const dayIdx = Math.round((d.getTime() - fromDate.getTime()) / 86400000) + 1;
+            if (dayIdx <= cutoffDays) curCompareExpense += exp;
+          } else if (tx.rawDate >= prevRange.from && tx.rawDate <= prevRange.to) {
+            const d = parseLocalDate(tx.rawDate);
+            const dayIdx = Math.round((d.getTime() - prevFromDate.getTime()) / 86400000) + 1;
+            if (dayIdx <= cutoffDays) prevCompareExpense += exp;
+          }
+        });
+
+        compareLabel = t.dashboard.vsPrevPeriod;
+        compareDetailRange = `${formatShortRangeLabel(from, to, lang)} vs ${formatShortRangeLabel(
+          prevRange.from,
+          prevRange.to,
+          lang
+        )}`;
       }
     } else {
       filteredTxs = filterTransactionsByPeriod(
         transactions,
-        filters.incExp,
+        sharedActivityFilter,
         customDateFrom,
         customDateTo
       );
-      headerBadge = getFilterName(filters.incExp, lang);
-      periodTitle = getPeriodLabel(filters.incExp, customDateFrom, customDateTo, lang);
-      if (filters.incExp === 'previous_month') {
-        periodTitle = new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString(
-          locale,
-          {
-            month: 'long',
-            year: 'numeric',
+      headerBadge = getFilterName(sharedActivityFilter, lang);
+      periodTitle = getPeriodLabel(sharedActivityFilter, customDateFrom, customDateTo, lang);
+      if (sharedActivityFilter === 'previous_month') {
+        const targetDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const targetMonth = targetDate.getMonth();
+        const targetYear = targetDate.getFullYear();
+        const daysInMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+        elapsedDays = daysInMonth;
+        periodTitle = targetDate.toLocaleDateString(locale, {
+          month: 'long',
+          year: 'numeric',
+        });
+
+        const prevDate = new Date(targetYear, targetMonth - 1, 1);
+        const prevMonth = prevDate.getMonth();
+        const prevYear = prevDate.getFullYear();
+        transactions.forEach((tx) => {
+          if (!tx.rawDate) return;
+          const exp = getTxExpense(tx);
+          if (exp <= 0) return;
+          const d = parseLocalDate(tx.rawDate);
+          if (d.getFullYear() === targetYear && d.getMonth() === targetMonth) {
+            curCompareExpense += exp;
+          } else if (d.getFullYear() === prevYear && d.getMonth() === prevMonth) {
+            prevCompareExpense += exp;
           }
-        );
+        });
+        const curShortMonth = targetDate.toLocaleDateString(locale, { month: 'short' });
+        const prevShortMonth = prevDate.toLocaleDateString(locale, { month: 'short' });
+        compareLabel =
+          lang === 'bn' ? `${prevShortMonth}-এর চেয়ে` : `vs ${prevShortMonth}`;
+        compareDetailRange = `${curShortMonth} vs ${prevShortMonth}`;
       }
     }
 
     let totalIncome = 0;
     let totalExpense = 0;
+    let todayExpense = 0;
 
     filteredTxs.forEach((tx) => {
       if (tx.type === 'income') {
         totalIncome += tx.amount;
       } else if (tx.type === 'expense') {
         totalExpense += tx.amount;
+        if (tx.rawDate === todayISO) todayExpense += tx.amount;
       } else if (tx.type === 'adjustment') {
-        if (tx.amount > 0) totalIncome += tx.amount;
-        else totalExpense += Math.abs(tx.amount);
+        if (tx.amount > 0) {
+          totalIncome += tx.amount;
+        } else {
+          const absAmt = Math.abs(tx.amount);
+          totalExpense += absAmt;
+          if (tx.rawDate === todayISO) todayExpense += absAmt;
+        }
       }
     });
 
     let filterButtonLabel = headerBadge;
-    if (filters.incExp === 'monthly' || filters.incExp === 'previous_month') {
+    if (sharedActivityFilter === 'monthly' || sharedActivityFilter === 'previous_month') {
       filterButtonLabel = periodTitle;
-    } else if (filters.incExp === 'yearly') {
-      const targetYear = now.getFullYear() + incExpYearOffset;
+    } else if (sharedActivityFilter === 'yearly') {
+      const targetYear = now.getFullYear() + periodYearOffset;
       filterButtonLabel = new Date(targetYear, 0, 1).toLocaleDateString(locale, {
         year: 'numeric',
       });
@@ -1309,6 +1508,90 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         ? 100
         : 0;
 
+    // Daily Safe-to-Spend / Rebalance / Average Burn Rate
+    let dailyInsight: {
+      tone: 'ok' | 'amber' | 'over' | 'neutral';
+      text: string;
+    } | null = null;
+
+    if (sharedActivityFilter !== 'all' && !isFuturePeriod) {
+      if (isActivePeriod && totalIncome > 0) {
+        if (netSavings >= 0) {
+          const openingAllowance =
+            (netSavings + todayExpense) / Math.max(1, daysLeftIncludingToday);
+          const overspentToday = todayExpense > 0 && todayExpense > openingAllowance;
+
+          if (overspentToday && daysAfterToday > 0) {
+            const perDayTomorrow = Math.floor(netSavings / daysAfterToday);
+            dailyInsight = {
+              tone: 'amber',
+              text: `${formatMoney(perDayTomorrow, currency)}${t.dashboard.perDayFromTomorrowSuffix}`,
+            };
+          } else if (daysLeftIncludingToday <= 1) {
+            dailyInsight = {
+              tone: overspentToday ? 'amber' : 'ok',
+              text: `${formatMoney(netSavings, currency)} ${t.dashboard.leftTodaySuffix}`,
+            };
+          } else {
+            const perDayLeft = Math.floor(netSavings / daysLeftIncludingToday);
+            dailyInsight = {
+              tone: 'ok',
+              text: `${formatMoney(perDayLeft, currency)}${t.dashboard.perDayLeftSuffix}`,
+            };
+          }
+        } else {
+          const avgSpent = Math.round(totalExpense / Math.max(1, elapsedDays));
+          dailyInsight = {
+            tone: 'over',
+            text: `${t.dashboard.avgPerDayPrefix} ${formatMoney(avgSpent, currency)}${t.dashboard.avgPerDaySpentSuffix}`,
+          };
+        }
+      } else if (totalExpense > 0 && elapsedDays > 0) {
+        const avgSpent = Math.round(totalExpense / elapsedDays);
+        dailyInsight = {
+          tone: 'neutral',
+          text: `${t.dashboard.avgPerDayPrefix} ${formatMoney(avgSpent, currency)}${
+            isActivePeriod ? t.dashboard.avgPerDaySpentSuffix : t.dashboard.avgPerDaySuffix
+          }`,
+        };
+      }
+    }
+
+    // Fair Period-over-Period Comparison (only when prior period has expenses)
+    let expenseCompare: {
+      deltaPct: number;
+      direction: 'down' | 'up' | 'flat';
+      text: string;
+      curAmount: number;
+      prevAmount: number;
+      rangeLabel: string;
+    } | null = null;
+
+    if (
+      sharedActivityFilter !== 'all' &&
+      !isFuturePeriod &&
+      prevCompareExpense > 0 &&
+      compareLabel
+    ) {
+      const deltaPct = Math.round(
+        ((curCompareExpense - prevCompareExpense) / prevCompareExpense) * 100
+      );
+      const direction: 'down' | 'up' | 'flat' =
+        deltaPct < 0 ? 'down' : deltaPct > 0 ? 'up' : 'flat';
+      const pctText =
+        direction === 'flat'
+          ? `${t.dashboard.samePaceLabel} ${compareLabel}`
+          : `${direction === 'down' ? '▼' : '▲'} ${Math.abs(deltaPct)}% ${compareLabel}`;
+      expenseCompare = {
+        deltaPct,
+        direction,
+        text: pctText,
+        curAmount: curCompareExpense,
+        prevAmount: prevCompareExpense,
+        rangeLabel: compareDetailRange,
+      };
+    }
+
     return {
       totalIncome,
       totalExpense,
@@ -1319,15 +1602,22 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       filterButtonLabel,
       todayPct,
       isCurrentMonthView,
+      isActivePeriod,
+      todayExpense,
+      daysLeftIncludingToday,
+      daysAfterToday,
+      dailyInsight,
+      expenseCompare,
     };
   }, [
     transactions,
-    filters.incExp,
-    incExpMonthOffset,
-    incExpYearOffset,
-    incExpCustomOffset,
+    sharedActivityFilter,
+    periodMonthOffset,
+    periodYearOffset,
+    periodCustomOffset,
     customDateFrom,
     customDateTo,
+    currency,
     lang,
     t,
   ]);
@@ -1377,20 +1667,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     () =>
       computeCategoryReport(
         transactions,
-        filters.categoryPieChart,
-        pieMonthOffset,
-        pieYearOffset,
-        pieCustomOffset,
+        sharedActivityFilter,
+        periodMonthOffset,
+        periodYearOffset,
+        periodCustomOffset,
         customDateFrom,
         customDateTo,
         lang
       ),
     [
       transactions,
-      filters.categoryPieChart,
-      pieMonthOffset,
-      pieYearOffset,
-      pieCustomOffset,
+      sharedActivityFilter,
+      periodMonthOffset,
+      periodYearOffset,
+      periodCustomOffset,
       customDateFrom,
       customDateTo,
       lang,
@@ -1398,12 +1688,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   );
 
   const openCategoryDrilldown = (kind: 'expense' | 'income', categoryName: string) => {
-    const filterMode = filters.categoryPieChart;
+    const filterMode = sharedActivityFilter;
     const periodContext: DrilldownPeriodContext = {
       periodLabel: pieReportData.periodTitle,
-      ...(filterMode === 'monthly' ? { monthOffset: pieMonthOffset } : {}),
-      ...(filterMode === 'yearly' ? { yearOffset: pieYearOffset } : {}),
-      ...(filterMode === 'custom' ? { customOffset: pieCustomOffset } : {}),
+      ...(filterMode === 'monthly' ? { monthOffset: periodMonthOffset } : {}),
+      ...(filterMode === 'yearly' ? { yearOffset: periodYearOffset } : {}),
+      ...(filterMode === 'custom' ? { customOffset: periodCustomOffset } : {}),
     };
 
     onOpenDrilldown(
@@ -1417,14 +1707,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const txPeriodData = useMemo(() => {
     const now = new Date();
     const locale = lang === 'bn' ? 'bn-BD' : 'en-US';
-    const filterMode = filters.transactions;
+    const filterMode = sharedActivityFilter;
 
     let items: Transaction[] = [];
     let periodTitle = '';
     let filterButtonLabel = '';
 
     if (filterMode === 'monthly') {
-      const targetDate = new Date(now.getFullYear(), now.getMonth() + txMonthOffset, 1);
+      const targetDate = new Date(now.getFullYear(), now.getMonth() + periodMonthOffset, 1);
       const targetMonth = targetDate.getMonth();
       const targetYear = targetDate.getFullYear();
 
@@ -1439,7 +1729,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       });
       filterButtonLabel = periodTitle;
     } else if (filterMode === 'yearly') {
-      const targetYear = now.getFullYear() + txYearOffset;
+      const targetYear = now.getFullYear() + periodYearOffset;
 
       items = transactions.filter((tx) => {
         if (!tx.rawDate) return false;
@@ -1452,7 +1742,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         lang === 'bn' ? `জানুয়ারি – ডিসেম্বর ${yearDisplay}` : `Jan – Dec ${yearDisplay}`;
       filterButtonLabel = yearDisplay;
     } else if (filterMode === 'custom' && customDateFrom && customDateTo) {
-      const { from, to } = getShiftedCustomRange(customDateFrom, customDateTo, txCustomOffset);
+      const { from, to } = getShiftedCustomRange(customDateFrom, customDateTo, periodCustomOffset);
 
       items = transactions.filter(
         (tx) => !tx.rawDate || (tx.rawDate >= from && tx.rawDate <= to)
@@ -1481,10 +1771,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return { items, periodTitle, filterButtonLabel };
   }, [
     transactions,
-    filters.transactions,
-    txMonthOffset,
-    txYearOffset,
-    txCustomOffset,
+    sharedActivityFilter,
+    periodMonthOffset,
+    periodYearOffset,
+    periodCustomOffset,
     customDateFrom,
     customDateTo,
     lang,
@@ -1551,13 +1841,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               />
 
               <div className="relative z-10">
-                {/* Top Header: Title & Date */}
+                {/* Top Header: Title & Date + Breakdown Cue */}
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 sm:text-xs">
                     {t.dashboard.netWorth}
                   </span>
-                  <span className="text-[11px] font-medium text-slate-400/80 sm:text-xs">
-                    {formatDisplayDate(getTodayISO(), lang)}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400/85 sm:text-xs">
+                    <span>{formatDisplayDate(getTodayISO(), lang)}</span>
+                    <ChevronRight className="h-3.5 w-3.5 text-slate-400/75 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-blue-300" />
                   </span>
                 </div>
 
@@ -1602,20 +1893,63 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   )}
                 </div>
 
-                {/* Available Balance Glass Pill */}
-                <div className="mb-3 inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.08] px-3 py-1 text-[11px] text-slate-300 sm:text-xs">
+                {/* Available Balance Interactive Glass Pill (1-tap Wallets) */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setQuickBalanceTab('wallets');
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="mb-3 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.08] px-3 py-1 text-[11px] text-slate-300 transition-colors hover:border-white/20 hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                >
                   <span className="truncate">{t.dashboard.availableCash}:</span>
                   <strong className="font-mono-num shrink-0 font-bold tabular-nums text-white">
                     {formatMoney(metrics.availableCashBalance, currency)}
                   </strong>
-                </div>
+                  <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+                </button>
 
-                {/* Card Footer: View Breakdown */}
-                <div className="flex items-center justify-between border-t border-white/[0.08] pt-2.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-400 transition-[gap] duration-200 group-hover:gap-2">
-                    <span>{t.dashboard.viewBreakdown}</span>
-                    <ChevronRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
-                  </span>
+                {/* Card Footer: 1-Tap Quick-Jump Buttons */}
+                <div className="grid grid-cols-3 gap-1.5 border-t border-white/[0.08] pt-2.5 sm:gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setQuickBalanceTab('wallets');
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.06] px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:border-white/15 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                  >
+                    <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <span className="truncate">{t.dashboard.quickWalletsShort}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setQuickBalanceTab('savings');
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.06] px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:border-white/15 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                  >
+                    <PiggyBank className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                    <span className="truncate">{t.dashboard.quickSavingsShort}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setQuickBalanceTab('lendBorrow');
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.06] px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:border-white/15 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                    <span className="truncate">{t.dashboard.quickLendBorrowShort}</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1826,9 +2160,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       case 'incExp': {
         const incExpPeriodContext: DrilldownPeriodContext = {
           periodLabel: incExpSummary.periodTitle,
-          ...(filters.incExp === 'monthly' ? { monthOffset: incExpMonthOffset } : {}),
-          ...(filters.incExp === 'yearly' ? { yearOffset: incExpYearOffset } : {}),
-          ...(filters.incExp === 'custom' ? { customOffset: incExpCustomOffset } : {}),
+          ...(sharedActivityFilter === 'monthly' ? { monthOffset: periodMonthOffset } : {}),
+          ...(sharedActivityFilter === 'yearly' ? { yearOffset: periodYearOffset } : {}),
+          ...(sharedActivityFilter === 'custom' ? { customOffset: periodCustomOffset } : {}),
         };
         const hasIncome = incExpSummary.totalIncome > 0;
         const usedPct = hasIncome
@@ -1924,8 +2258,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               }}
               className={!isSwipingIncExp ? 'transition-transform duration-200 ease-out' : ''}
             >
-              {/* Header: Month / Period Dropdown */}
-              <div className="mb-1.5 flex items-center justify-between">
+              {/* Header: Card Title & Period Dropdown */}
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h3 className="shrink-0 whitespace-nowrap text-[13px] font-bold text-[#102A43] sm:text-sm dark:text-slate-100">
+                  {t.dashboard.incomeExpenseSummary}
+                </h3>
                 <button
                   type="button"
                   onTouchStart={(e) => e.stopPropagation()}
@@ -1937,7 +2274,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   }}
                   aria-label={t.modals.selectTimePeriod}
                   title={t.modals.selectTimePeriod}
-                  className="inline-flex min-h-[28px] min-w-0 cursor-pointer items-center gap-1 rounded-lg px-1 text-xs font-semibold text-[#112A46] transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] sm:text-[13px] dark:text-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-[28px] min-w-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 text-xs font-semibold text-[#112A46] transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] sm:text-[13px] dark:text-slate-100 dark:hover:bg-slate-800"
                 >
                   <span className="truncate">{incExpSummary.filterButtonLabel}</span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#5B6B7F] dark:text-slate-400" />
@@ -1957,7 +2294,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     }}
                     className="min-w-0 cursor-pointer rounded-[14px] bg-[#F4F7F6] p-2.5 text-left transition-colors hover:bg-[#E9F2EE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E9E6A] dark:bg-slate-800/70 dark:hover:bg-slate-800"
                   >
-                    <div className="flex items-center gap-1 text-[11px] text-[#5B6B7F] sm:text-xs dark:text-slate-400">
+                    <div className="flex items-center gap-1 text-xs font-semibold text-[#5B6B7F] sm:text-[13px] dark:text-slate-400">
                       <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#1E9E6A] dark:text-emerald-400" />
                       <span className="truncate">{t.common.income}</span>
                     </div>
@@ -1979,7 +2316,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     aria-label={`${t.common.add} ${t.common.income}`}
                     className="min-w-0 cursor-pointer rounded-[14px] border-[1.5px] border-dashed border-[#1E9E6A] bg-white p-2.5 text-left transition-colors hover:bg-[#E4F3EA]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E9E6A] dark:border-emerald-500/70 dark:bg-slate-900 dark:hover:bg-emerald-950/30"
                   >
-                    <div className="flex items-center gap-1 text-[11px] text-[#5B6B7F] sm:text-xs dark:text-slate-400">
+                    <div className="flex items-center gap-1 text-xs font-semibold text-[#5B6B7F] sm:text-[13px] dark:text-slate-400">
                       <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#1E9E6A] dark:text-emerald-400" />
                       <span className="truncate">{t.common.income}</span>
                     </div>
@@ -2000,7 +2337,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   }}
                   className="min-w-0 cursor-pointer rounded-[14px] bg-[#F4F7F6] p-2.5 text-left transition-colors hover:bg-[#F5EBEB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D64545] dark:bg-slate-800/70 dark:hover:bg-slate-800"
                 >
-                  <div className="flex items-center gap-1 text-[11px] text-[#5B6B7F] sm:text-xs dark:text-slate-400">
+                  <div className="flex items-center gap-1 text-xs font-semibold text-[#5B6B7F] sm:text-[13px] dark:text-slate-400">
                     <TrendingDown className="h-3.5 w-3.5 shrink-0 text-[#D64545] dark:text-rose-400" />
                     <span className="truncate">{t.common.expense}</span>
                   </div>
@@ -2014,7 +2351,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
                 {/* Tile 3: Left / Over by (Semantic emphasis tile) */}
                 <div className={`min-w-0 rounded-[14px] p-2.5 text-left ${leftTileTheme}`}>
-                  <div className="flex items-center gap-1 text-[11px] font-medium sm:text-xs">
+                  <div className="flex items-center gap-1 text-xs font-semibold sm:text-[13px]">
                     {cardState === 'ok' && (
                       <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.6]" />
                     )}
@@ -2096,6 +2433,99 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       ? t.dashboard.addIncomeHint
                       : t.dashboard.addPeriodIncomeHint}
                   </p>
+                </div>
+              )}
+
+              {/* Slim Daily Safe-to-Spend & Period Comparison Footer */}
+              {(incExpSummary.dailyInsight || incExpSummary.expenseCompare) && (
+                <div className="mt-2.5 border-t border-slate-100 pt-2 dark:border-slate-800/80">
+                  <button
+                    type="button"
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isLongPressRef.current || didIncExpSwipeRef.current) return;
+                      setShowIncExpInsightNote((prev) => !prev);
+                    }}
+                    aria-expanded={showIncExpInsightNote}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
+                  >
+                    <span
+                      className={`font-mono-num min-w-0 truncate text-[11px] font-semibold tabular-nums sm:text-xs ${
+                        incExpSummary.dailyInsight?.tone === 'ok'
+                          ? 'text-[#112A46] dark:text-slate-200'
+                          : incExpSummary.dailyInsight?.tone === 'amber'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : incExpSummary.dailyInsight?.tone === 'over'
+                          ? 'text-[#D64545] dark:text-rose-400'
+                          : 'text-[#5B6B7F] dark:text-slate-400'
+                      }`}
+                    >
+                      {incExpSummary.dailyInsight ? incExpSummary.dailyInsight.text : ''}
+                    </span>
+
+                    {incExpSummary.expenseCompare && (
+                      <span
+                        className={`font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                          incExpSummary.expenseCompare.direction === 'down'
+                            ? 'bg-emerald-50 text-[#16845B] dark:bg-emerald-950/50 dark:text-emerald-400'
+                            : incExpSummary.expenseCompare.direction === 'up'
+                            ? 'bg-rose-50 text-[#D64545] dark:bg-rose-950/50 dark:text-rose-400'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {incExpSummary.expenseCompare.text}
+                      </span>
+                    )}
+                  </button>
+
+                  {showIncExpInsightNote && (
+                    <div
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowIncExpInsightNote(false);
+                      }}
+                      className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500 dark:bg-slate-800/60 dark:text-slate-400"
+                    >
+                      {incExpSummary.isActivePeriod && (
+                        <span className="font-mono-num tabular-nums">
+                          {t.dashboard.todaySpentPrefix}:{' '}
+                          <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                            {formatMoney(incExpSummary.todayExpense, currency)}
+                          </strong>
+                          {' · '}
+                          {incExpSummary.dailyInsight?.tone === 'amber' &&
+                          incExpSummary.daysAfterToday > 0
+                            ? `${incExpSummary.daysAfterToday} ${
+                                incExpSummary.daysAfterToday === 1
+                                  ? t.dashboard.daysLeftSingular
+                                  : t.dashboard.daysLeftPlural
+                              }`
+                            : `${incExpSummary.daysLeftIncludingToday} ${
+                                incExpSummary.daysLeftIncludingToday === 1
+                                  ? t.dashboard.daysLeftSingular
+                                  : t.dashboard.daysLeftPlural
+                              }`}
+                        </span>
+                      )}
+                      {incExpSummary.expenseCompare && (
+                        <span className="font-mono-num tabular-nums">
+                          {incExpSummary.isActivePeriod ? '· ' : ''}
+                          {incExpSummary.expenseCompare.rangeLabel}:{' '}
+                          <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                            {formatMoney(incExpSummary.expenseCompare.curAmount, currency)}
+                          </strong>
+                          {' vs '}
+                          <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                            {formatMoney(incExpSummary.expenseCompare.prevAmount, currency)}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2494,16 +2924,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           ? setActiveExpenseChartCategory
           : setActiveIncomeChartCategory;
 
-        const pieCardEntryClass = pieCardSettled
-          ? ''
-          : pieCardEntered
-          ? 'animate-pie-card-entry'
-          : 'opacity-0 translate-y-[18px]';
-
         return (
           <div
             key="categoryPieChart"
-            ref={pieCardRef}
             onTouchStart={(e) => {
               handlePressStart('categoryPieChart', e.touches[0].clientX, e.touches[0].clientY);
               handlePieSwipeStart(e.touches[0].clientX, e.touches[0].clientY);
@@ -2545,7 +2968,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               handlePressEnd();
               onOpenFilterCard('categoryPieChart');
             }}
-            className={`select-none overflow-hidden rounded-2xl border shadow-sm transition-colors duration-200 ${pieCardEntryClass} ${
+            className={`select-none overflow-hidden rounded-2xl border shadow-sm transition-colors duration-200 ${
               isExpensePie
                 ? 'border-rose-200/75 bg-rose-50/45 dark:border-rose-900/40 dark:bg-rose-950/20'
                 : 'border-emerald-200/75 bg-emerald-50/45 dark:border-emerald-900/40 dark:bg-emerald-950/20'
@@ -2572,22 +2995,40 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <span aria-hidden="true" className="shrink-0 text-xs text-slate-300 dark:text-slate-600">
                     ·
                   </span>
-                  <button
-                    type="button"
-                    onTouchStart={(e) => e.stopPropagation()}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isLongPressRef.current || didPieSwipeRef.current) return;
-                      onOpenFilterCard('categoryPieChart');
-                    }}
-                    aria-label={t.modals.selectTimePeriod}
-                    title={t.modals.selectTimePeriod}
-                    className="inline-flex min-h-[30px] min-w-0 cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-200"
-                  >
-                    <span className="truncate">{pieReportData.filterButtonLabel}</span>
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
-                  </button>
+                  {primaryFilterCard === 'categoryPieChart' ? (
+                    <button
+                      type="button"
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isLongPressRef.current || didPieSwipeRef.current) return;
+                        onOpenFilterCard('incExp');
+                      }}
+                      aria-label={t.modals.selectTimePeriod}
+                      title={t.modals.selectTimePeriod}
+                      className="inline-flex min-h-[30px] min-w-0 cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-200"
+                    >
+                      <span className="truncate">{pieReportData.filterButtonLabel}</span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isLongPressRef.current || didPieSwipeRef.current) return;
+                        onOpenFilterCard('incExp');
+                      }}
+                      aria-label={t.modals.selectTimePeriod}
+                      title={t.modals.selectTimePeriod}
+                      className="min-w-0 cursor-pointer truncate rounded-md px-1 py-0.5 text-xs font-medium text-slate-400 transition-colors hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] dark:text-slate-500 dark:hover:text-slate-300"
+                    >
+                      {pieReportData.filterButtonLabel}
+                    </button>
+                  )}
                 </div>
 
                 <button
@@ -2699,7 +3140,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                               </div>
                               <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-800/80">
                                 <div
-                                  key={`${pieView}-${pieMonthOffset}-${pieYearOffset}-${pieCustomOffset}-${cat}-${pieRevealed ? '1' : '0'}`}
+                                  key={`${pieView}-${periodMonthOffset}-${periodYearOffset}-${periodCustomOffset}-${cat}-${pieRevealed ? '1' : '0'}`}
                                   className={`h-full rounded-full transition-all duration-300 ${
                                     pieRevealed ? 'animate-share-bar' : 'origin-left scale-x-0'
                                   }`}
@@ -2740,7 +3181,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </div>
                 )}
 
-                {canSwipePie && (
+                {canSwipePeriod && (
                   <p className="mt-3 border-t border-slate-200/60 pt-2.5 text-[11px] text-slate-400 dark:border-slate-800/70 dark:text-slate-500">
                     {t.dashboard.swipePrevNextPeriod}
                   </p>
@@ -2778,22 +3219,40 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <span aria-hidden="true" className="shrink-0 text-xs text-slate-300 dark:text-slate-600">
                   ·
                 </span>
-                <button
-                  type="button"
-                  onTouchStart={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (didTxSwipeRef.current) return;
-                    onOpenFilterCard('transactions');
-                  }}
-                  aria-label={t.modals.selectTimePeriod}
-                  title={t.modals.selectTimePeriod}
-                  className="inline-flex min-h-[30px] min-w-0 cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#102A43] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-                >
-                  <span className="truncate">{txPeriodData.filterButtonLabel}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
-                </button>
+                {primaryFilterCard === 'transactions' ? (
+                  <button
+                    type="button"
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (didTxSwipeRef.current) return;
+                      onOpenFilterCard('incExp');
+                    }}
+                    aria-label={t.modals.selectTimePeriod}
+                    title={t.modals.selectTimePeriod}
+                    className="inline-flex min-h-[30px] min-w-0 cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#102A43] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                  >
+                    <span className="truncate">{txPeriodData.filterButtonLabel}</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (didTxSwipeRef.current) return;
+                      onOpenFilterCard('incExp');
+                    }}
+                    aria-label={t.modals.selectTimePeriod}
+                    title={t.modals.selectTimePeriod}
+                    className="min-w-0 cursor-pointer truncate rounded-md px-1 py-0.5 text-xs font-medium text-slate-400 transition-colors hover:text-[#102A43] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] dark:text-slate-500 dark:hover:text-slate-300"
+                  >
+                    {txPeriodData.filterButtonLabel}
+                  </button>
+                )}
               </div>
               <div
                 className="relative w-full sm:w-64"
@@ -2859,14 +3318,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
             </div>
 
-            {canSwipeTx && (
+            {canSwipePeriod && (
               <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500 dark:text-slate-400">
                 <span>{t.dashboard.swipePrevNextPeriod}</span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     aria-label={t.common.previousMonth}
-                    onClick={() => stepTxPeriod(-1)}
+                    onClick={() => stepSharedPeriod(-1)}
                     className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-[#102A43] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -2874,7 +3333,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <button
                     type="button"
                     aria-label={t.common.nextMonth}
-                    onClick={() => stepTxPeriod(1)}
+                    onClick={() => stepSharedPeriod(1)}
                     className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-[#102A43] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                   >
                     <ChevronRight className="h-4 w-4" />
@@ -2892,7 +3351,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {gridOrder.map((key, idx) => {
         const content = renderSection(key);
         if (!content) return null;
-        if (key === 'netWorth' || key === 'budgetGoals' || key === 'categoryPieChart') {
+        if (key === 'netWorth' || key === 'budgetGoals') {
           return <React.Fragment key={key}>{content}</React.Fragment>;
         }
         return (
@@ -2901,6 +3360,375 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </ScrollRevealSection>
         );
       })}
+
+      {/* Quick Balances Sheet (1-tap Wallets / Savings / Lend & Borrow) */}
+      {quickBalanceTab && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.dashboard.quickBalancesTitle}
+          onClick={() => setQuickBalanceTab(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            {/* Mobile Drag Handle */}
+            <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+              <span className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+            </div>
+
+            {/* Sheet Header */}
+            <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-2.5 sm:px-5 sm:pt-4">
+              <h3 className="text-base font-bold text-[#102A43] dark:text-slate-100">
+                {t.dashboard.quickBalancesTitle}
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickBalanceTab(null);
+                    onOpenDrilldown('netWorth', null, 'all');
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#16845B] transition-colors hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                >
+                  <span>{t.dashboard.quickFullBreakdown}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={t.common.close}
+                  onClick={() => setQuickBalanceTab(null)}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* 3-Tab Switcher */}
+            <div className="px-4 pb-3 sm:px-5">
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => setQuickBalanceTab('wallets')}
+                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
+                    quickBalanceTab === 'wallets'
+                      ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
+                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Wallet className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t.dashboard.quickWalletsShort}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setQuickBalanceTab('savings')}
+                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
+                    quickBalanceTab === 'savings'
+                      ? 'bg-white text-sky-700 shadow-xs dark:bg-slate-900 dark:text-sky-400'
+                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <PiggyBank className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t.dashboard.quickSavingsShort}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setQuickBalanceTab('lendBorrow')}
+                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
+                    quickBalanceTab === 'lendBorrow'
+                      ? 'bg-white text-violet-700 shadow-xs dark:bg-slate-900 dark:text-violet-400'
+                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t.dashboard.quickLendBorrowShort}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable & Horizontally Swipeable Body */}
+            <div
+              onTouchStart={(e) =>
+                handleQuickSheetSwipeStart(e.touches[0].clientX, e.touches[0].clientY)
+              }
+              onTouchMove={(e) =>
+                handleQuickSheetSwipeMove(e.touches[0].clientX, e.touches[0].clientY)
+              }
+              onTouchEnd={handleQuickSheetSwipeEnd}
+              onTouchCancel={handleQuickSheetSwipeEnd}
+              onMouseDown={(e) => {
+                if (e.button === 0) handleQuickSheetSwipeStart(e.clientX, e.clientY);
+              }}
+              onMouseMove={(e) => {
+                if (e.buttons === 1) handleQuickSheetSwipeMove(e.clientX, e.clientY);
+              }}
+              onMouseUp={handleQuickSheetSwipeEnd}
+              onMouseLeave={handleQuickSheetSwipeEnd}
+              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pb-5 select-none sm:px-5"
+            >
+              <div
+                style={{ transform: `translateX(${quickSheetSwipeX}px)` }}
+                className={!isSwipingQuickSheet ? 'transition-transform duration-200 ease-out' : ''}
+              >
+              {quickBalanceTab === 'wallets' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/30">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-emerald-700/80 dark:text-emerald-300/80">
+                        {t.dashboard.quickTotalWallets}
+                      </div>
+                      <div className="font-mono-num truncate text-lg font-extrabold tabular-nums text-[#16845B] dark:text-emerald-400">
+                        {formatMoney(metrics.availableCashBalance, currency)}
+                      </div>
+                    </div>
+                    {onAddAccount && !isReadOnly && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (didQuickSheetSwipeRef.current) return;
+                          setQuickBalanceTab(null);
+                          onAddAccount('wallet');
+                        }}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#13704D] active:scale-95"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{t.dashboard.addWallet}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {wallets.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">
+                      {t.dashboard.quickNoWallets}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {wallets.map((w) => {
+                        const style = getCategoryStyle(categoryStyles, 'wal', w);
+                        const bal = walletBalances[w] || 0;
+                        return (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => {
+                              if (didQuickSheetSwipeRef.current) return;
+                              setQuickBalanceTab(null);
+                              onOpenDrilldown('wallet', w, 'all');
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-[#16845B]/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-emerald-700/60 dark:hover:bg-slate-800/70"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <CategoryIconBadge style={style} size="sm" />
+                              <span className="truncate text-sm font-bold text-slate-800 dark:text-slate-100">
+                                {w}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span
+                                className={`font-mono-num text-sm font-extrabold tabular-nums ${
+                                  bal < 0
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-[#16845B] dark:text-emerald-400'
+                                }`}
+                              >
+                                {formatMoney(bal, currency)}
+                              </span>
+                              <ChevronRight className="h-4 w-4 text-slate-300 dark:text-slate-600" />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {quickBalanceTab === 'savings' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-200/70 bg-sky-50/70 px-3.5 py-2.5 dark:border-sky-900/50 dark:bg-sky-950/30">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-sky-700/80 dark:text-sky-300/80">
+                        {t.dashboard.quickTotalSavings}
+                      </div>
+                      <div className="font-mono-num truncate text-lg font-extrabold tabular-nums text-sky-700 dark:text-sky-400">
+                        {formatMoney(metrics.totalSavings, currency)}
+                      </div>
+                    </div>
+                    {onAddAccount && !isReadOnly && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (didQuickSheetSwipeRef.current) return;
+                          setQuickBalanceTab(null);
+                          onAddAccount('savings');
+                        }}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-sky-700 active:scale-95"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{t.dashboard.addSavingsAccount}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {savingsList.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">
+                      {t.dashboard.quickNoSavings}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {savingsList.map((s) => {
+                        const style = getCategoryStyle(categoryStyles, 'sav', s);
+                        const bal = walletBalances[s] || 0;
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => {
+                              if (didQuickSheetSwipeRef.current) return;
+                              setQuickBalanceTab(null);
+                              onOpenDrilldown('savings', s, 'all');
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-sky-500/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-sky-700/60 dark:hover:bg-slate-800/70"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <CategoryIconBadge style={style} size="sm" />
+                              <span className="truncate text-sm font-bold text-slate-800 dark:text-slate-100">
+                                {s}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="font-mono-num text-sm font-extrabold tabular-nums text-sky-700 dark:text-sky-400">
+                                {formatMoney(bal, currency)}
+                              </span>
+                              <ChevronRight className="h-4 w-4 text-slate-300 dark:text-slate-600" />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {quickBalanceTab === 'lendBorrow' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (didQuickSheetSwipeRef.current) return;
+                        setQuickBalanceTab(null);
+                        onOpenDrilldown('lend', null, 'all');
+                      }}
+                      className="flex cursor-pointer flex-col rounded-2xl border border-blue-200/70 bg-blue-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-blue-400/70 dark:border-blue-900/50 dark:bg-blue-950/30"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[11px] font-bold text-blue-700 dark:text-blue-400">
+                          {t.dashboard.lentReceivable}
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                      </div>
+                      <span className="font-mono-num mt-1 truncate text-base font-extrabold tabular-nums text-blue-700 dark:text-blue-400">
+                        {formatMoney(metrics.dispLend, currency)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (didQuickSheetSwipeRef.current) return;
+                        setQuickBalanceTab(null);
+                        onOpenDrilldown('borrow', null, 'all');
+                      }}
+                      className="flex cursor-pointer flex-col rounded-2xl border border-purple-200/70 bg-purple-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-purple-400/70 dark:border-purple-900/50 dark:bg-purple-950/30"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[11px] font-bold text-purple-700 dark:text-purple-400">
+                          {t.dashboard.borrowedPayable}
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-purple-400" />
+                      </div>
+                      <span className="font-mono-num mt-1 truncate text-base font-extrabold tabular-nums text-purple-700 dark:text-purple-400">
+                        {formatMoney(metrics.dispBorrow, currency)}
+                      </span>
+                    </button>
+                  </div>
+
+                  {activeDebtItems.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-slate-400 dark:text-slate-500">
+                      {t.dashboard.quickNoActiveDebts}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="px-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        {t.dashboard.quickActiveRecords} ({activeDebtItems.length})
+                      </div>
+                      {activeDebtItems.map(({ tx, due }) => {
+                        const isLend = tx.type === 'lend';
+                        return (
+                          <button
+                            key={tx.id}
+                            type="button"
+                            onClick={() => {
+                              if (didQuickSheetSwipeRef.current) return;
+                              setQuickBalanceTab(null);
+                              onInspectDebt(tx);
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-slate-700 dark:hover:bg-slate-800/70"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                    isLend
+                                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300'
+                                      : 'bg-purple-100 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300'
+                                  }`}
+                                >
+                                  {isLend
+                                    ? t.dashboard.lentReceivable
+                                    : t.dashboard.borrowedPayable}
+                                </span>
+                                <span className="truncate text-sm font-bold text-slate-800 dark:text-slate-100">
+                                  {tx.title}
+                                </span>
+                              </div>
+                              {tx.rawDate && (
+                                <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
+                                  {formatDisplayDate(tx.rawDate, lang)}
+                                  {tx.wallet ? ` · ${tx.wallet}` : ''}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span
+                                className={`font-mono-num text-sm font-extrabold tabular-nums ${
+                                  isLend
+                                    ? 'text-blue-700 dark:text-blue-400'
+                                    : 'text-purple-700 dark:text-purple-400'
+                                }`}
+                              >
+                                {formatMoney(due, currency)}
+                              </span>
+                              <ChevronRight className="h-4 w-4 text-slate-300 dark:text-slate-600" />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
