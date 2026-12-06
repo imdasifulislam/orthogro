@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CornerDownRight,
+  Crown,
   GitMerge,
   GripVertical,
   History,
@@ -62,7 +63,15 @@ import {
   getTodayISO,
   parseLocalDate,
 } from '../utils/format';
+import {
+  getPersonDebtLedger,
+  getPersonOpenDebtsFIFO,
+  getPersonRemainingDue,
+  groupActiveDebtsByPerson,
+  groupAllDebtsByPerson,
+} from '../utils/debtGrouping';
 import { NetWorthOverviewPanel } from './NetWorthOverviewPanel';
+import { NetWorthChartsPanel } from './NetWorthChartsPanel';
 import { RecurringBillsPanel, type RecurringBillSavePayload } from './RecurringBillsPanel';
 import { type AddableItemKind, TransactionPickerDrawer } from './TransactionPickerDrawer';
 import { getTransactionHierarchy } from '../utils/transactionDisplay';
@@ -712,7 +721,7 @@ export const DrilldownModal: React.FC<{
   const { lang, t } = useTranslation();
   const [selectedSubCategory, setSelectedSubCategory] = useState<string | null>(null);
   const [openTxId, setOpenTxId] = useState<string | null>(null);
-  const [netWorthView, setNetWorthView] = useState<'summary' | 'transactions'>('summary');
+  const [netWorthView, setNetWorthView] = useState<'summary' | 'charts'>('summary');
   const [catMonthOffset, setCatMonthOffset] = useState(0);
   const [catYearOffset, setCatYearOffset] = useState(0);
   const [catCustomOffset, setCatCustomOffset] = useState(0);
@@ -1186,6 +1195,7 @@ export const DrilldownModal: React.FC<{
 
   const isNetWorthDrilldown = drilldownType === 'netWorth';
   const showNetWorthSummary = isNetWorthDrilldown && netWorthView === 'summary';
+  const showNetWorthCharts = isNetWorthDrilldown && netWorthView === 'charts';
 
   const netWorthSummary = isNetWorthDrilldown
     ? (() => {
@@ -1199,25 +1209,31 @@ export const DrilldownModal: React.FC<{
           totalSavings += walletBalances[s] || 0;
         });
 
-        let totalLend = 0;
-        let totalBorrow = 0;
-        const activeLendItems: Array<{ tx: Transaction; due: number }> = [];
-        const activeBorrowItems: Array<{ tx: Transaction; due: number }> = [];
+        const groupedLend = groupActiveDebtsByPerson(
+          transactions,
+          'lend',
+          t.dashboard.lentReceivable
+        );
+        const groupedBorrow = groupActiveDebtsByPerson(
+          transactions,
+          'borrow',
+          t.dashboard.borrowedPayable
+        );
 
-        transactions.forEach((tx) => {
-          const due = tx.remainingBalance !== undefined ? tx.remainingBalance : tx.amount;
-          if (tx.type === 'lend' && !tx.resolved && due > 0) {
-            totalLend += due;
-            activeLendItems.push({ tx, due });
-          }
-          if (tx.type === 'borrow' && !tx.resolved && due > 0) {
-            totalBorrow += due;
-            activeBorrowItems.push({ tx, due });
-          }
-        });
-
-        activeLendItems.sort((a, b) => b.due - a.due);
-        activeBorrowItems.sort((a, b) => b.due - a.due);
+        const totalLend = groupedLend.reduce((sum, g) => sum + g.totalDue, 0);
+        const totalBorrow = groupedBorrow.reduce((sum, g) => sum + g.totalDue, 0);
+        const activeLendItems = groupedLend.map((g) => ({
+          tx: g.representativeTx,
+          due: g.totalDue,
+          personName: g.personName,
+          entryCount: g.entryCount,
+        }));
+        const activeBorrowItems = groupedBorrow.map((g) => ({
+          tx: g.representativeTx,
+          due: g.totalDue,
+          personName: g.personName,
+          entryCount: g.entryCount,
+        }));
 
         const totalAssets = availableCashBalance + totalSavings + totalLend;
         const netWorth = totalAssets - totalBorrow;
@@ -1251,7 +1267,7 @@ export const DrilldownModal: React.FC<{
     >
       <div
         className={`flex w-full max-w-md flex-col rounded-2xl border border-slate-200 p-4 shadow-xl sm:p-5 dark:border-slate-800 ${
-          showNetWorthSummary
+          isNetWorthDrilldown
             ? 'h-[min(90vh,760px)] bg-[#F4F7F5] dark:bg-slate-950'
             : 'h-[min(84vh,640px)] bg-white dark:bg-slate-900'
         }`}
@@ -1296,7 +1312,7 @@ export const DrilldownModal: React.FC<{
               )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {!showNetWorthSummary &&
+            {!isNetWorthDrilldown &&
               (isCategoryDrilldown ? (
                 <button
                   type="button"
@@ -1356,20 +1372,32 @@ export const DrilldownModal: React.FC<{
             </button>
             <button
               type="button"
-              onClick={() => setNetWorthView('transactions')}
+              onClick={() => setNetWorthView('charts')}
               className={`min-h-[34px] cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                netWorthView === 'transactions'
+                netWorthView === 'charts'
                   ? 'bg-white text-[#102A43] shadow-xs dark:bg-slate-900 dark:text-slate-100'
                   : 'text-slate-500 hover:text-[#102A43] dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              {t.modals.transactionsTab}
+              {t.modals.chartsTab}
             </button>
           </div>
         )}
 
         {showNetWorthSummary && netWorthSummary ? (
           <NetWorthOverviewPanel
+            summary={netWorthSummary}
+            transactions={transactions}
+            wallets={wallets}
+            savingsList={savingsList}
+            walletBalances={walletBalances}
+            currency={currency}
+            onSelectDrilldown={onSelectDrilldown}
+            onInspectDebt={onInspectDebt}
+            onClose={onClose}
+          />
+        ) : showNetWorthCharts && netWorthSummary ? (
+          <NetWorthChartsPanel
             summary={netWorthSummary}
             transactions={transactions}
             wallets={wallets}
@@ -1564,6 +1592,91 @@ export const DrilldownModal: React.FC<{
                         );
                       })()}
                   </div>
+                ) : drilldownType === 'lend' || drilldownType === 'borrow' ? (
+                  groupAllDebtsByPerson(
+                    filtered,
+                    drilldownType,
+                    drilldownType === 'lend'
+                      ? t.dashboard.lentReceivable
+                      : t.dashboard.borrowedPayable
+                  ).map((group) => {
+                    const isLend = drilldownType === 'lend';
+                    return (
+                      <button
+                        key={`${group.type}-${group.personKey}`}
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onInspectDebt(group.representativeTx);
+                        }}
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
+                              {group.personName}
+                            </span>
+                            {group.entryCount > 1 && (
+                              <span
+                                className={`font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                  isLend
+                                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                                    : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                                }`}
+                              >
+                                {group.entryCount} {t.modals.entriesBadge}
+                              </span>
+                            )}
+                            {group.isFullyResolved && (
+                              <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400">
+                                {t.modals.allSettledBadge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>
+                              {t.modals.original}:{' '}
+                              <span className="font-mono-num font-semibold tabular-nums">
+                                {formatMoney(group.totalOriginal, currency)}
+                              </span>
+                            </span>
+                            {group.latestRawDate && (
+                              <span>· {formatDisplayDate(group.latestRawDate, lang)}</span>
+                            )}
+                            <span className="text-slate-400 dark:text-slate-500">
+                              · {t.modals.tapForHistory}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <div className="text-right">
+                            <div
+                              className={`font-mono-num text-sm font-extrabold tabular-nums ${
+                                group.isFullyResolved
+                                  ? 'text-slate-400 line-through dark:text-slate-500'
+                                  : isLend
+                                  ? 'text-blue-700 dark:text-blue-400'
+                                  : 'text-purple-700 dark:text-purple-400'
+                              }`}
+                            >
+                              {formatMoney(
+                                group.isFullyResolved ? group.totalOriginal : group.totalDue,
+                                currency
+                              )}
+                            </div>
+                            {!group.isFullyResolved && group.totalPaid > 0 && (
+                              <div className="font-mono-num text-[10px] font-semibold tabular-nums text-[#16845B] dark:text-emerald-400">
+                                {isLend ? t.modals.totalReceivedLabel : t.modals.totalPaidLabel}:{' '}
+                                {formatMoney(group.totalPaid, currency)}
+                              </div>
+                            )}
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-slate-300 dark:text-slate-600" />
+                        </div>
+                      </button>
+                    );
+                  })
                 ) : (
                   filtered.map((tx) => (
                     <DrilldownTxRow
@@ -1755,20 +1868,35 @@ export const DrilldownModal: React.FC<{
   );
 };
 
-/* --- Debt History Modal --- */
+/* --- Debt History Modal (Unified Person Ledger) --- */
 export const DebtHistoryModal: React.FC<{
   item: Transaction | null;
   allTransactions: Transaction[];
   currency: CurrencySymbol;
+  isReadOnly?: boolean;
   onStartPayment: (tx: Transaction) => void;
+  onEditEntry?: (tx: Transaction) => void;
+  onDeleteEntry?: (id: string) => void;
   onClose: () => void;
-}> = ({ item, allTransactions, currency, onStartPayment, onClose }) => {
-  const { t } = useTranslation();
+}> = ({
+  item,
+  allTransactions,
+  currency,
+  isReadOnly = false,
+  onStartPayment,
+  onEditEntry,
+  onDeleteEntry,
+  onClose,
+}) => {
+  const { lang, t } = useTranslation();
   if (!item) return null;
-  const due = item.remainingBalance !== undefined ? item.remainingBalance : item.amount;
-  const payments = allTransactions.filter(
-    (tx) => tx.type === 'partial_payment' && tx.parentId === item.id
-  );
+
+  const ledger = getPersonDebtLedger(allTransactions, item);
+  const isLend = ledger.type === 'lend';
+  const displayName =
+    ledger.personName ||
+    (isLend ? t.dashboard.lentReceivable : t.dashboard.borrowedPayable);
+  const primaryActiveTx = ledger.activeEntries[0] || ledger.entries[0] || item;
 
   return (
     <div
@@ -1776,18 +1904,36 @@ export const DebtHistoryModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className="flex max-h-[85vh] w-full max-w-sm flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="truncate text-base font-bold text-[#16845B] dark:text-emerald-400">
-              {item.title}
-            </h3>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {t.modals.original}: {formatMoney(item.amount, currency)} · {t.modals.remainingDue}:{' '}
-              {formatMoney(due, currency)}
-            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3
+                className={`truncate text-base font-bold ${
+                  isLend
+                    ? 'text-blue-700 dark:text-blue-400'
+                    : 'text-purple-700 dark:text-purple-400'
+                }`}
+              >
+                {displayName}
+              </h3>
+              <span
+                className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                  isLend
+                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                }`}
+              >
+                {isLend ? t.modals.debtAddedLent : t.modals.debtAddedBorrowed}
+              </span>
+              {ledger.entries.length > 1 && (
+                <span className="font-mono-num shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  {ledger.entries.length} {t.modals.entriesBadge}
+                </span>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -1799,43 +1945,148 @@ export const DebtHistoryModal: React.FC<{
           </button>
         </div>
 
-        <h4 className="mt-4 mb-2 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-          {t.modals.paymentHistory}
+        {/* Combined Person Totals Summary */}
+        <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="min-w-0">
+            <div className="truncate text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              {t.modals.original}
+            </div>
+            <div className="font-mono-num mt-0.5 truncate text-xs font-extrabold tabular-nums text-[#102A43] dark:text-slate-100">
+              {formatMoney(ledger.totalOriginal, currency)}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              {isLend ? t.modals.totalReceivedLabel : t.modals.totalPaidLabel}
+            </div>
+            <div className="font-mono-num mt-0.5 truncate text-xs font-extrabold tabular-nums text-[#16845B] dark:text-emerald-400">
+              {formatMoney(ledger.totalPaid, currency)}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              {t.modals.remainingDue}
+            </div>
+            <div
+              className={`font-mono-num mt-0.5 truncate text-xs font-extrabold tabular-nums ${
+                ledger.isFullyResolved
+                  ? 'text-[#16845B] dark:text-emerald-400'
+                  : isLend
+                  ? 'text-blue-700 dark:text-blue-400'
+                  : 'text-purple-700 dark:text-purple-400'
+              }`}
+            >
+              {formatMoney(ledger.totalDue, currency)}
+            </div>
+          </div>
+        </div>
+
+        <h4 className="mt-4 mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          {t.modals.debtHistoryTitle}
         </h4>
 
-        {payments.length === 0 ? (
-          <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-            {t.modals.noPartialPayments}
-          </p>
-        ) : (
-          <div className="max-h-52 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
-            {payments.map((p) => (
-              <div key={p.id} className="flex items-center justify-between py-2.5 text-xs">
-                <div>
-                  <div className="font-mono-num font-bold text-[#102A43] dark:text-slate-100">
-                    {formatMoney(p.amount, currency)}
-                  </div>
-                  <div className="text-slate-500 dark:text-slate-400">
-                    {p.date} · {p.wallet}
-                  </div>
-                </div>
-                <span className="font-semibold text-[#16845B] dark:text-emerald-400">
-                  {t.modals.paid}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="no-scrollbar min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+          {ledger.timeline.map((evt) => {
+            const isPayment = evt.kind === 'payment';
+            const displayDate = evt.rawDate
+              ? formatDisplayDate(evt.rawDate, lang)
+              : evt.date;
 
-        {!item.resolved && (
-          <div className="mt-4">
+            return (
+              <div key={evt.id} className="flex items-start justify-between gap-2.5 py-2.5 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`font-mono-num font-extrabold tabular-nums ${
+                        isPayment
+                          ? 'text-[#16845B] dark:text-emerald-400'
+                          : isLend
+                          ? 'text-blue-700 dark:text-blue-400'
+                          : 'text-purple-700 dark:text-purple-400'
+                      }`}
+                    >
+                      {isPayment ? '-' : '+'}
+                      {formatMoney(evt.amount, currency)}
+                    </span>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                        isPayment
+                          ? 'bg-emerald-50 text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400'
+                          : isLend
+                          ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                          : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                      }`}
+                    >
+                      {isPayment
+                        ? isLend
+                          ? t.modals.paymentReceived
+                          : t.modals.paymentPaid
+                        : isLend
+                        ? t.modals.debtAddedLent
+                        : t.modals.debtAddedBorrowed}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {displayDate}
+                    {evt.wallet ? ` · ${evt.wallet}` : ''}
+                  </div>
+                  {evt.note && (
+                    <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
+                      {evt.note}
+                    </div>
+                  )}
+                </div>
+
+                {!isReadOnly && (onEditEntry || onDeleteEntry) && (
+                  <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                    {!isPayment && onEditEntry && (
+                      <button
+                        type="button"
+                        aria-label={t.txItem.editAction}
+                        onClick={() => {
+                          onClose();
+                          onEditEntry(evt.tx);
+                        }}
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-[#102A43] dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {onDeleteEntry && (
+                      <button
+                        type="button"
+                        aria-label={t.txItem.deleteAction}
+                        onClick={() => {
+                          onDeleteEntry(evt.tx.id);
+                          if (ledger.entries.length <= 1 && !isPayment) {
+                            onClose();
+                          }
+                        }}
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {!ledger.isFullyResolved && !isReadOnly && (
+          <div className="mt-4 shrink-0">
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onStartPayment(item);
+                onStartPayment(primaryActiveTx);
               }}
-              className="min-h-[42px] w-full rounded-xl bg-[#16845B] py-2 text-xs font-bold text-white hover:bg-[#126B4A]"
+              className={`min-h-[42px] w-full cursor-pointer rounded-xl py-2 text-xs font-bold text-white transition-colors active:scale-[0.99] ${
+                isLend
+                  ? 'bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500'
+                  : 'bg-purple-600 hover:bg-purple-700 dark:bg-purple-600 dark:hover:bg-purple-500'
+              }`}
             >
               {t.modals.recordPaymentSettle}
             </button>
@@ -1846,9 +2097,10 @@ export const DebtHistoryModal: React.FC<{
   );
 };
 
-/* --- Resolve Debt Modal --- */
+/* --- Resolve Debt Modal (Supports Person-Grouped FIFO Settlement) --- */
 export const ResolveDebtModal: React.FC<{
   resolvingTx: Transaction | null;
+  allTransactions?: Transaction[];
   partialDate: string;
   setPartialDate: (d: string) => void;
   partialAmount: string;
@@ -1861,6 +2113,7 @@ export const ResolveDebtModal: React.FC<{
   onClose: () => void;
 }> = ({
   resolvingTx,
+  allTransactions,
   partialDate,
   setPartialDate,
   partialAmount,
@@ -1874,10 +2127,18 @@ export const ResolveDebtModal: React.FC<{
 }) => {
   const { t } = useTranslation();
   if (!resolvingTx) return null;
-  const due =
+
+  const isLend = resolvingTx.type === 'lend';
+  const fallbackDue =
     resolvingTx.remainingBalance !== undefined
       ? resolvingTx.remainingBalance
       : resolvingTx.amount;
+  const due = allTransactions
+    ? getPersonRemainingDue(allTransactions, resolvingTx)
+    : fallbackDue;
+  const openCount = allTransactions
+    ? getPersonOpenDebtsFIFO(allTransactions, resolvingTx).length
+    : 1;
 
   return (
     <div
@@ -1888,15 +2149,40 @@ export const ResolveDebtModal: React.FC<{
         className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 className="text-base font-bold text-[#16845B] dark:text-emerald-400">
-          {resolvingTx.type === 'lend'
-            ? t.modals.receivePaymentLent
-            : t.modals.payDebtBorrowed}
+        <h3
+          className={`text-base font-bold ${
+            isLend
+              ? 'text-blue-700 dark:text-blue-400'
+              : 'text-purple-700 dark:text-purple-400'
+          }`}
+        >
+          {isLend ? t.modals.receivePaymentLent : t.modals.payDebtBorrowed}
         </h3>
+        {resolvingTx.title && (
+          <div className="mt-1 flex items-center gap-1.5 text-sm font-bold text-[#102A43] dark:text-slate-100">
+            <span className="truncate">{resolvingTx.title}</span>
+            {openCount > 1 && (
+              <span
+                className={`font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                  isLend
+                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                }`}
+              >
+                {openCount} {t.modals.entriesBadge}
+              </span>
+            )}
+          </div>
+        )}
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
           {t.modals.remainingDueLabel}{' '}
-          <strong className="font-mono-num">{formatMoney(due, currency)}</strong>
+          <strong className="font-mono-num tabular-nums">{formatMoney(due, currency)}</strong>
         </p>
+        {openCount > 1 && (
+          <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+            {t.modals.fifoAutoNote}
+          </p>
+        )}
 
         <div className="mt-4 space-y-3">
           <div>
@@ -1944,14 +2230,18 @@ export const ResolveDebtModal: React.FC<{
           <button
             type="button"
             onClick={onConfirm}
-            className="min-h-[42px] w-full rounded-xl bg-[#16845B] py-2 text-xs font-bold text-white hover:bg-[#126B4A]"
+            className={`min-h-[42px] w-full cursor-pointer rounded-xl py-2 text-xs font-bold text-white transition-colors ${
+              isLend
+                ? 'bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500'
+                : 'bg-purple-600 hover:bg-purple-700 dark:bg-purple-600 dark:hover:bg-purple-500'
+            }`}
           >
             {t.modals.confirmPayment}
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] w-full rounded-xl bg-slate-200 py-2 text-xs font-bold text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200"
+            className="min-h-[40px] w-full cursor-pointer rounded-xl bg-slate-200 py-2 text-xs font-bold text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200"
           >
             {t.common.cancel}
           </button>
@@ -2829,6 +3119,7 @@ export const CustomizeGridsModal: React.FC<{
             const isDragging = draggedIndex === idx;
             const isDragTarget =
               dragOverIndex === idx && draggedIndex !== null && draggedIndex !== idx;
+            const isProGrid = key === 'budgetGoals';
 
             return (
               <div
@@ -2851,7 +3142,7 @@ export const CustomizeGridsModal: React.FC<{
                   setDraggedIndex(null);
                   setDragOverIndex(null);
                 }}
-                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-all dark:bg-slate-950/60 ${
+                className={`relative flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-all dark:bg-slate-950/60 ${
                   isDragTarget
                     ? 'border-[#16845B] bg-emerald-50/50 ring-2 ring-[#16845B]/30 dark:border-emerald-400 dark:bg-emerald-950/30'
                     : isDragging
@@ -2859,7 +3150,16 @@ export const CustomizeGridsModal: React.FC<{
                     : 'border-slate-200 bg-slate-50 dark:border-slate-800'
                 }`}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
+                {isProGrid && (
+                  <span
+                    aria-label="Pro"
+                    className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+                  >
+                    <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+                    <span>PRO</span>
+                  </span>
+                )}
+                <div className={`flex min-w-0 flex-1 items-center gap-2 ${isProGrid ? 'pr-14' : ''}`}>
                   <button
                     type="button"
                     aria-label={`${t.settings.dragToReorderAria}: ${labels[key]}`}
@@ -2893,14 +3193,21 @@ export const CustomizeGridsModal: React.FC<{
             );
           })}
           <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <label className="relative flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 pt-3.5 pb-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <span
+                aria-label="Pro"
+                className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+              >
+                <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+                <span>PRO</span>
+              </span>
               <input
                 type="checkbox"
                 checked={showAssistantButton}
                 onChange={onToggleAssistantButton}
                 className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#16845B]"
               />
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 pr-12">
                 <span className="block text-sm font-medium text-[#102A43] dark:text-slate-100">
                   {t.modals.floatingAssistantToggle}
                 </span>

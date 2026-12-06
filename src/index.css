@@ -85,12 +85,15 @@ input[type='number'] {
 @keyframes neonBorderLifecycle {
   0% {
     opacity: 0;
+    animation-timing-function: ease-out;
   }
-  10% {
+  7% {
     opacity: 1;
+    animation-timing-function: linear;
   }
-  85% {
+  65% {
     opacity: 1;
+    animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
   }
   100% {
     opacity: 0;
@@ -98,7 +101,7 @@ input[type='number'] {
 }
 
 .animate-neon-lifecycle {
-  animation: neonBorderLifecycle 5000ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: neonBorderLifecycle 8500ms forwards;
   will-change: opacity;
 }
 
@@ -265,6 +268,261 @@ input[type='number'] {
   animation: onboardSyncPulse 2.2s ease-in-out infinite;
 }
 
+@keyframes onboardMoneySlip {
+  0% {
+    transform: translate(0px, 14px) rotate(-6deg) scale(0.92);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(16px, -30px) rotate(12deg) scale(0.86);
+    opacity: 0;
+  }
+}
+
+@keyframes onboardQuestionBob {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-7px) scale(1.06);
+  }
+}
+
+@keyframes onboardCoinIn {
+  0% {
+    transform: translateY(-28px) scale(0.85);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    transform: translateY(8px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(18px) scale(0.72);
+    opacity: 0;
+  }
+}
+
+@keyframes onboardAuraPulse {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.9;
+  }
+}
+
+.animate-onboard-slip-1 {
+  animation: onboardMoneySlip 3.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-onboard-slip-2 {
+  animation: onboardMoneySlip 3.1s cubic-bezier(0.22, 1, 0.36, 1) 1.05s infinite both;
+}
+
+.animate-onboard-slip-3 {
+  animation: onboardMoneySlip 3.1s cubic-bezier(0.22, 1, 0.36, 1) 2.1s infinite both;
+}
+
+.animate-onboard-question-bob {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: onboardQuestionBob 2.8s ease-in-out infinite;
+}
+
+.animate-onboard-question-bob-slow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: onboardQuestionBob 3.4s ease-in-out 0.7s infinite;
+}
+
+.animate-onboard-coin-in {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: onboardCoinIn 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-onboard-coin-in-delayed {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: onboardCoinIn 2.6s cubic-bezier(0.22, 1, 0.36, 1) 1.3s infinite both;
+}
+
+.animate-onboard-aura {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: onboardAuraPulse 3.2s ease-in-out infinite;
+}
+
+.animate-onboard-bar-d1 {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: onboardBarBreathe 2.4s ease-in-out 0s infinite;
+}
+
+.animate-onboard-bar-d2 {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: onboardBarBreathe 2.4s ease-in-out 0.35s infinite;
+}
+
+.animate-onboard-bar-d3 {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: onboardBarBreathe 2.4s ease-in-out 0.7s infinite;
+}
+
+@keyframes onboardPillarReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-onboard-pillar-0 {
+  animation: onboardPillarReveal 260ms cubic-bezier(0.22, 1.15, 0.36, 1) 60ms both;
+}
+
+.animate-onboard-pillar-1 {
+  animation: onboardPillarReveal 260ms cubic-bezier(0.22, 1.15, 0.36, 1) 280ms both;
+}
+
+.animate-onboard-pillar-2 {
+  animation: onboardPillarReveal 260ms cubic-bezier(0.22, 1.15, 0.36, 1) 500ms both;
+}
+
+.animate-onboard-pillar-3 {
+  animation: onboardPillarReveal 260ms cubic-bezier(0.22, 1.15, 0.36, 1) 720ms both;
+}
+
+@keyframes onboardCardFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes onboardCardFloatAlt {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(6px);
+  }
+}
+
+@keyframes onboardHubFloat {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-3.5px) scale(1.025);
+  }
+}
+
+.animate-onboard-card-float-0 {
+  animation: onboardCardFloat 3.4s ease-in-out 0.35s infinite;
+}
+
+.animate-onboard-card-float-1 {
+  animation: onboardCardFloatAlt 3.8s ease-in-out 0.55s infinite;
+}
+
+.animate-onboard-card-float-2 {
+  animation: onboardCardFloatAlt 3.6s ease-in-out 0.75s infinite;
+}
+
+.animate-onboard-card-float-3 {
+  animation: onboardCardFloat 4s ease-in-out 0.95s infinite;
+}
+
+.animate-onboard-hub-float {
+  animation: onboardHubFloat 4.2s ease-in-out 0.2s infinite;
+}
+
+@keyframes onboardHeadingIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes onboardCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes onboardBtnReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-onboard-heading-in {
+  animation: onboardHeadingIn 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-onboard-check-0 {
+  animation: onboardCheckPop 340ms cubic-bezier(0.22, 1.25, 0.36, 1) 40ms both;
+}
+
+.animate-onboard-check-1 {
+  animation: onboardCheckPop 340ms cubic-bezier(0.22, 1.25, 0.36, 1) 135ms both;
+}
+
+.animate-onboard-check-2 {
+  animation: onboardCheckPop 340ms cubic-bezier(0.22, 1.25, 0.36, 1) 230ms both;
+}
+
+.animate-onboard-check-3 {
+  animation: onboardCheckPop 340ms cubic-bezier(0.22, 1.25, 0.36, 1) 325ms both;
+}
+
+.animate-onboard-btn-reveal {
+  animation: onboardBtnReveal 400ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+}
+
 @keyframes onboardProgressSweep {
   0% {
     transform: translateX(-110%) skewX(-20deg);
@@ -329,6 +587,49 @@ input[type='number'] {
 
 .animate-onboard-pct-pop {
   animation: onboardPctPop 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes onboardPageFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes onboardPureFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.animate-onboard-fade-in {
+  animation: onboardPageFadeIn 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-onboard-fade-soft {
+  animation: onboardPureFadeIn 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes onboardEmojiPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.88) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-onboard-emoji-pop {
+  animation: onboardEmojiPop 680ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 @keyframes netWorthOrbFloat {
@@ -438,13 +739,42 @@ input[type='number'] {
   .animate-onboard-float,
   .animate-onboard-line-draw,
   .animate-onboard-sync-pulse,
+  .animate-onboard-slip-1,
+  .animate-onboard-slip-2,
+  .animate-onboard-slip-3,
+  .animate-onboard-question-bob,
+  .animate-onboard-question-bob-slow,
+  .animate-onboard-coin-in,
+  .animate-onboard-coin-in-delayed,
+  .animate-onboard-aura,
+  .animate-onboard-bar-d1,
+  .animate-onboard-bar-d2,
+  .animate-onboard-bar-d3,
+  .animate-onboard-pillar-0,
+  .animate-onboard-pillar-1,
+  .animate-onboard-pillar-2,
+  .animate-onboard-pillar-3,
+  .animate-onboard-card-float-0,
+  .animate-onboard-card-float-1,
+  .animate-onboard-card-float-2,
+  .animate-onboard-card-float-3,
+  .animate-onboard-hub-float,
+  .animate-onboard-heading-in,
+  .animate-onboard-check-0,
+  .animate-onboard-check-1,
+  .animate-onboard-check-2,
+  .animate-onboard-check-3,
+  .animate-onboard-btn-reveal,
   .net-worth-orb-top,
   .goal-bar-fill::after,
   .animate-goal-card-1,
   .animate-goal-card-2,
   .onboard-progress-fill::after,
   .onboard-progress-tip,
-  .animate-onboard-pct-pop {
+  .animate-onboard-pct-pop,
+  .animate-onboard-fade-in,
+  .animate-onboard-fade-soft,
+  .animate-onboard-emoji-pop {
     animation: none !important;
     transform: none !important;
     opacity: 1 !important;

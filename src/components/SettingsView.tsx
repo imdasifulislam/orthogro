@@ -7,6 +7,7 @@ import {
   Cloud,
   Coins,
   CornerDownRight,
+  Crown,
   ExternalLink,
   FileBarChart2,
   FolderKanban,
@@ -708,14 +709,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenBudgetGoals}
-                className="flex min-h-[56px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
+                className="relative flex min-h-[64px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 pt-4 pb-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-label="Pro"
+                  className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+                >
+                  <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+                  <span>PRO</span>
+                </span>
+                <div className="flex min-w-0 items-center gap-3 pr-10">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400">
                     <Target className="h-[18px] w-[18px]" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-[#102A43] dark:text-slate-100">
+                    <div className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
                       {t.settings.monthlyBudgetGoals}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -725,21 +733,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
               {/* Saving Goals */}
               <button
                 type="button"
                 onClick={onOpenSavingGoals}
-                className="flex min-h-[56px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
+                className="relative flex min-h-[64px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 pt-4 pb-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-label="Pro"
+                  className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+                >
+                  <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+                  <span>PRO</span>
+                </span>
+                <div className="flex min-w-0 items-center gap-3 pr-10">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
                     <PiggyBank className="h-[18px] w-[18px]" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-[#102A43] dark:text-slate-100">
+                    <div className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
                       {t.settings.savingGoals}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -749,21 +764,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
               {/* Recurring Bills */}
               <button
                 type="button"
                 onClick={onOpenRecurringBills}
-                className="flex min-h-[56px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
+                className="relative flex min-h-[64px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 pt-4 pb-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-label="Pro"
+                  className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+                >
+                  <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+                  <span>PRO</span>
+                </span>
+                <div className="flex min-w-0 items-center gap-3 pr-10">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
                     <Repeat className="h-[18px] w-[18px]" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-[#102A43] dark:text-slate-100">
+                    <div className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
                       {t.settings.recurringBills}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -780,7 +802,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
               </button>
             </>
           )}
@@ -789,14 +811,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() => setSettingsView('tax_report')}
-            className="flex min-h-[56px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
+            className="relative flex min-h-[64px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 pt-4 pb-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
           >
-            <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-label="Pro"
+              className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+            >
+              <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+              <span>PRO</span>
+            </span>
+            <div className="flex min-w-0 items-center gap-3 pr-10">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400">
                 <FileBarChart2 className="h-[18px] w-[18px]" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-[#102A43] dark:text-slate-100">
+                <div className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
                   {t.settings.taxYearReport}
                 </div>
                 <div className="truncate text-xs text-slate-500 dark:text-slate-400">
@@ -804,16 +833,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
           </button>
 
           {/* App Lock (Optional Startup PIN) */}
           <button
             type="button"
             onClick={onOpenAppLock}
-            className="flex min-h-[56px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
+            className="relative flex min-h-[64px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 pt-4 pb-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
           >
-            <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-label="Pro"
+              className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+            >
+              <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+              <span>PRO</span>
+            </span>
+            <div className="flex min-w-0 items-center gap-3 pr-10">
               <div
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
                   appPinEnabled
@@ -828,7 +864,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-[#102A43] dark:text-slate-100">
+                <div className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
                   {t.settings.appLockTitle}
                 </div>
                 <div className="truncate text-xs text-slate-500 dark:text-slate-400">
@@ -840,22 +876,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
           </button>
 
           {/* Share Access (Live Partner Sharing) */}
           <button
             type="button"
             onClick={() => setSettingsView('shared_access')}
-            className="flex min-h-[56px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
+            className="relative flex min-h-[64px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 pt-4 pb-3 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800"
           >
-            <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-label="Pro"
+              className="pointer-events-none absolute top-1.5 right-2 inline-flex items-center gap-0.5 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 ring-1 ring-amber-300/60 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-amber-700/50"
+            >
+              <Crown className="h-2.5 w-2.5 shrink-0 fill-amber-500/30" />
+              <span>PRO</span>
+            </span>
+            <div className="flex min-w-0 items-center gap-3 pr-10">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
                 <Users className="h-[18px] w-[18px]" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-[#102A43] dark:text-slate-100">
+                  <span className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
                     {t.settings.sharedAccess}
                   </span>
                   {pendingIncomingInvites.length > 0 && (
@@ -869,7 +912,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronRight className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
           </button>
         </div>
       </div>

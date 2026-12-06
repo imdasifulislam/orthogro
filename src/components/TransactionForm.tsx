@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Check,
   ChevronDown,
   Plus,
   Repeat,
   Trash2,
   TrendingDown,
   TrendingUp,
+  User,
   X,
 } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -16,6 +18,7 @@ import type {
   CategoryStyle,
   CurrencySymbol,
   RecurringBill,
+  Transaction,
   TransactionDraft,
   TransactionType,
 } from '../types';
@@ -24,6 +27,11 @@ import {
   getCategoryStyle,
   getExpenseOrSubCategoryStyle,
 } from '../utils/categoryVisuals';
+import {
+  getUniqueDebtPersonSuggestions,
+  normalizeDebtPersonKey,
+} from '../utils/debtGrouping';
+import { formatMoney } from '../utils/format';
 import {
   RecurringBillsPanel,
   type RecurringBillSavePayload,
@@ -55,6 +63,7 @@ interface TransactionFormProps {
   incomeCategories: string[];
   expenseSubCategories?: Record<string, string[]>;
   categoryStyles?: Record<string, CategoryStyle>;
+  transactions?: Transaction[];
   currency: CurrencySymbol;
   activeSubTab?: TransactionPageSubTab;
   onSubTabChange?: (tab: TransactionPageSubTab) => void;
@@ -129,6 +138,7 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
   incomeCategories,
   expenseSubCategories,
   categoryStyles,
+  transactions = [],
   currency,
   activeSubTab = 'new',
   recurringBills = [],
@@ -151,8 +161,19 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
   const [showLegacyTitleInput, setShowLegacyTitleInput] = useState(false);
   const [activePicker, setActivePicker] = useState<ActivePickerState | null>(null);
 
+  const lendPersonSuggestions = useMemo(
+    () => getUniqueDebtPersonSuggestions(transactions, 'lend'),
+    [transactions]
+  );
+  const borrowPersonSuggestions = useMemo(
+    () => getUniqueDebtPersonSuggestions(transactions, 'borrow'),
+    [transactions]
+  );
+
   useEffect(() => {
-    setShowLegacyTitleInput(Boolean(editingId && entries[0]?.title.trim()));
+    const firstType = entries[0]?.type;
+    const isDebt = firstType === 'lend' || firstType === 'borrow';
+    setShowLegacyTitleInput(Boolean(!isDebt && editingId && entries[0]?.title.trim()));
     // Only evaluate when entering edit mode for a specific transaction ID
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId]);
@@ -711,6 +732,105 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
                           </div>
                         )}
 
+                        {(entry.type === 'lend' || entry.type === 'borrow') && (() => {
+                          const isLendEntry = entry.type === 'lend';
+                          const suggestionsPool = isLendEntry
+                            ? lendPersonSuggestions
+                            : borrowPersonSuggestions;
+                          const queryNorm = normalizeDebtPersonKey(entry.title);
+                          const filteredSuggestions = queryNorm
+                            ? suggestionsPool.filter((s) => s.personKey.includes(queryNorm))
+                            : suggestionsPool;
+                          const visibleSuggestions = filteredSuggestions.slice(0, 10);
+
+                          return (
+                            <div
+                              className={`py-2.5 transition-colors focus-within:bg-emerald-50/40 dark:focus-within:bg-emerald-950/20 ${
+                                isMulti ? 'px-4' : 'px-1'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                                    isLendEntry
+                                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400'
+                                      : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-400'
+                                  }`}
+                                >
+                                  <User className="h-3.5 w-3.5" />
+                                </span>
+                                <input
+                                  type="text"
+                                  maxLength={200}
+                                  aria-label={t.txForm.personNameLabel}
+                                  placeholder={isLendEntry ? t.txForm.phLend : t.txForm.phBorrow}
+                                  value={entry.title}
+                                  onChange={(e) =>
+                                    handleEntryChange(index, 'title', e.target.value)
+                                  }
+                                  className="min-w-0 flex-1 bg-transparent py-1 text-sm font-semibold text-[#102A43] placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+                                />
+                                {entry.title.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEntryChange(index, 'title', '')}
+                                    aria-label={t.common.remove}
+                                    title={t.common.remove}
+                                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {visibleSuggestions.length > 0 && (
+                                <div className="mt-2">
+                                  <div className="mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                                    {t.txForm.existingPersonsHint}
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {visibleSuggestions.map((person) => {
+                                      const isSelected = queryNorm === person.personKey;
+                                      return (
+                                        <button
+                                          key={person.personKey}
+                                          type="button"
+                                          onClick={() =>
+                                            handleEntryChange(index, 'title', person.name)
+                                          }
+                                          className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                                            isSelected
+                                              ? isLendEntry
+                                                ? 'border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-600'
+                                                : 'border-purple-600 bg-purple-600 text-white dark:border-purple-500 dark:bg-purple-600'
+                                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800'
+                                          }`}
+                                        >
+                                          {isSelected && <Check className="h-3 w-3 shrink-0" />}
+                                          <span className="truncate">{person.name}</span>
+                                          {person.activeSameTypeDue > 0 && (
+                                            <span
+                                              className={`font-mono-num shrink-0 text-[10px] font-bold tabular-nums ${
+                                                isSelected
+                                                  ? 'text-white/90'
+                                                  : isLendEntry
+                                                  ? 'text-blue-700 dark:text-blue-400'
+                                                  : 'text-purple-700 dark:text-purple-400'
+                                              }`}
+                                            >
+                                              · {formatMoney(person.activeSameTypeDue, currency)}
+                                            </span>
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
                         {isEditing && showLegacyTitleInput && (
                           <div
                             className={`flex items-center gap-2 py-2 transition-colors focus-within:bg-emerald-50/40 dark:focus-within:bg-emerald-950/20 ${
@@ -752,13 +872,7 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
                             type="text"
                             maxLength={1000}
                             aria-label={t.txForm.optionalNote}
-                            placeholder={
-                              entry.type === 'lend'
-                                ? t.txForm.phLend
-                                : entry.type === 'borrow'
-                                ? t.txForm.phBorrow
-                                : t.txForm.optionalNote
-                            }
+                            placeholder={t.txForm.optionalNote}
                             value={entry.note}
                             onChange={(e) => handleEntryChange(index, 'note', e.target.value)}
                             className="w-full bg-transparent py-1.5 text-xs text-[#102A43] placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
