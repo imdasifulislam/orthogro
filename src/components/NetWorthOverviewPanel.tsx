@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import type { CurrencySymbol, DrilldownType, Transaction } from '../types';
-import { formatDisplayDate, formatMoney, getTodayISO, parseLocalDate } from '../utils/format';
+import { formatDisplayDate, formatMoney, getTodayISO } from '../utils/format';
 
 export interface NetWorthSummaryData {
   availableCashBalance: number;
@@ -11,8 +11,18 @@ export interface NetWorthSummaryData {
   totalBorrow: number;
   lendCount: number;
   borrowCount: number;
-  activeLendItems: Array<{ tx: Transaction; due: number }>;
-  activeBorrowItems: Array<{ tx: Transaction; due: number }>;
+  activeLendItems: Array<{
+    tx: Transaction;
+    due: number;
+    personName?: string;
+    entryCount?: number;
+  }>;
+  activeBorrowItems: Array<{
+    tx: Transaction;
+    due: number;
+    personName?: string;
+    entryCount?: number;
+  }>;
   totalAssets: number;
   netWorth: number;
   grossMagnitude: number;
@@ -30,168 +40,8 @@ interface NetWorthOverviewPanelProps {
   onClose: () => void;
 }
 
-type HistoryFilter = 'monthly' | 'yearly' | 'all' | 'custom';
-
-interface HistoryPoint {
-  date: string;
-  label: string;
-  netWorth: number;
-  assets: number;
-  liabilities: number;
-}
-
-function toISODate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function getMonthEndISO(year: number, monthIndex: number): string {
-  return toISODate(new Date(year, monthIndex + 1, 0));
-}
-
-function formatShortMonth(dateISO: string, lang: 'en' | 'bn'): string {
-  const dt = parseLocalDate(dateISO);
-  if (!dt) return dateISO.slice(5, 7);
-  try {
-    return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
-      month: 'short',
-    }).format(dt);
-  } catch {
-    return dateISO.slice(5, 7);
-  }
-}
-
-function formatShortMonthYear(dateISO: string, lang: 'en' | 'bn'): string {
-  const dt = parseLocalDate(dateISO);
-  if (!dt) return dateISO.slice(0, 7);
-  try {
-    return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
-      month: 'short',
-      year: '2-digit',
-    }).format(dt);
-  } catch {
-    return dateISO.slice(0, 7);
-  }
-}
-
-function formatShortDayMonth(dateISO: string, lang: 'en' | 'bn'): string {
-  const dt = parseLocalDate(dateISO);
-  if (!dt) return dateISO.slice(5);
-  try {
-    return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
-      day: 'numeric',
-      month: 'short',
-    }).format(dt);
-  } catch {
-    return dateISO.slice(5);
-  }
-}
-
-function getSixMonthsAgoISO(todayISO: string): string {
-  const dt = parseLocalDate(todayISO) || new Date();
-  return toISODate(new Date(dt.getFullYear(), dt.getMonth() - 5, 1));
-}
-
-function computeHistoricalSnapshot(
-  cutoffISO: string,
-  todayISO: string,
-  transactions: Transaction[],
-  wallets: string[],
-  savingsList: string[],
-  liveSummary: NetWorthSummaryData
-): { netWorth: number; assets: number; liabilities: number } {
-  if (cutoffISO >= todayISO) {
-    return {
-      netWorth: liveSummary.netWorth,
-      assets: liveSummary.totalAssets,
-      liabilities: liveSummary.totalBorrow,
-    };
-  }
-
-  const balances: Record<string, number> = {};
-  wallets.forEach((w) => {
-    balances[w] = 0;
-  });
-  savingsList.forEach((s) => {
-    balances[s] = 0;
-  });
-
-  const paidByParent: Record<string, number> = {};
-  let unlinkedLendPaid = 0;
-  let unlinkedBorrowPaid = 0;
-
-  transactions.forEach((tx) => {
-    const d = tx.rawDate || '';
-    if (!d || d > cutoffISO) return;
-
-    if (tx.type === 'income' && tx.wallet) {
-      balances[tx.wallet] = (balances[tx.wallet] || 0) + tx.amount;
-    } else if (tx.type === 'expense' && tx.wallet) {
-      balances[tx.wallet] = (balances[tx.wallet] || 0) - tx.amount;
-    } else if (tx.type === 'transfer' && tx.fromWallet && tx.toWallet) {
-      balances[tx.fromWallet] = (balances[tx.fromWallet] || 0) - (tx.amount + (tx.charge || 0));
-      balances[tx.toWallet] = (balances[tx.toWallet] || 0) + tx.amount;
-    } else if (tx.type === 'lend' && tx.wallet) {
-      balances[tx.wallet] = (balances[tx.wallet] || 0) - tx.amount;
-    } else if (tx.type === 'borrow' && tx.wallet) {
-      balances[tx.wallet] = (balances[tx.wallet] || 0) + tx.amount;
-    } else if (tx.type === 'partial_payment') {
-      if (tx.wallet) {
-        balances[tx.wallet] =
-          (balances[tx.wallet] || 0) + (tx.isLendPay ? tx.amount : -tx.amount);
-      }
-      if (tx.parentId) {
-        paidByParent[tx.parentId] = (paidByParent[tx.parentId] || 0) + tx.amount;
-      } else if (tx.isLendPay) {
-        unlinkedLendPaid += tx.amount;
-      } else {
-        unlinkedBorrowPaid += tx.amount;
-      }
-    } else if ((tx.type === 'correction' || tx.type === 'adjustment') && tx.wallet) {
-      balances[tx.wallet] = (balances[tx.wallet] || 0) + tx.amount;
-    }
-  });
-
-  let cashAndSavings = 0;
-  wallets.forEach((w) => {
-    cashAndSavings += balances[w] || 0;
-  });
-  savingsList.forEach((s) => {
-    cashAndSavings += balances[s] || 0;
-  });
-
-  let totalLend = 0;
-  let totalBorrow = 0;
-
-  transactions.forEach((tx) => {
-    const d = tx.rawDate || '';
-    if (!d || d > cutoffISO) return;
-    if (tx.type === 'lend') {
-      const paid = paidByParent[tx.id] || 0;
-      totalLend += Math.max(0, tx.amount - paid);
-    } else if (tx.type === 'borrow') {
-      const paid = paidByParent[tx.id] || 0;
-      totalBorrow += Math.max(0, tx.amount - paid);
-    }
-  });
-
-  totalLend = Math.max(0, totalLend - unlinkedLendPaid);
-  totalBorrow = Math.max(0, totalBorrow - unlinkedBorrowPaid);
-
-  const assets = cashAndSavings + totalLend;
-  const liabilities = totalBorrow;
-  return {
-    netWorth: assets - liabilities,
-    assets,
-    liabilities,
-  };
-}
-
 export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
   summary,
-  transactions,
   wallets,
   savingsList,
   walletBalances,
@@ -201,13 +51,9 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
   onClose,
 }) => {
   const { lang, t } = useTranslation();
-  const chartGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const tooltipId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const todayISO = getTodayISO();
 
-  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('monthly');
-  const [customStart, setCustomStart] = useState<string>(() => getSixMonthsAgoISO(todayISO));
-  const [customEnd, setCustomEnd] = useState<string>(todayISO);
-  const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [ratioHoverOpen, setRatioHoverOpen] = useState(false);
   const [ratioPinnedOpen, setRatioPinnedOpen] = useState(false);
@@ -254,184 +100,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
     combinedMagnitude > 0 ? Math.round((positiveAssets / combinedMagnitude) * 100) : 50;
   const liabilityPct = combinedMagnitude > 0 ? 100 - assetPct : 0;
 
-  // Earliest transaction date for Yearly / All Time ranges
-  const earliestTxDate = useMemo(() => {
-    let minDate = '';
-    transactions.forEach((tx) => {
-      const d = tx.rawDate || '';
-      if (d && (!minDate || d < minDate)) {
-        minDate = d;
-      }
-    });
-    return minDate || todayISO;
-  }, [transactions, todayISO]);
-
-  // Historical Net Worth series computed from real transactions
-  const { rangeLabel, points } = useMemo((): { rangeLabel: string; points: HistoryPoint[] } => {
-    const now = parseLocalDate(todayISO) || new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
-
-    const makePoint = (dateISO: string, label: string): HistoryPoint => {
-      const snap = computeHistoricalSnapshot(
-        dateISO,
-        todayISO,
-        transactions,
-        wallets,
-        savingsList,
-        summary
-      );
-      return {
-        date: dateISO,
-        label,
-        netWorth: snap.netWorth,
-        assets: snap.assets,
-        liabilities: snap.liabilities,
-      };
-    };
-
-    if (historyFilter === 'monthly') {
-      const pts: HistoryPoint[] = [];
-      for (let i = 5; i >= 0; i--) {
-        const d = new Date(currentYear, currentMonth - i, 1);
-        const dateISO =
-          i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
-        pts.push(makePoint(dateISO, formatShortMonth(dateISO, lang)));
-      }
-      return { rangeLabel: t.modals.lastSixMonths, points: pts };
-    }
-
-    if (historyFilter === 'yearly') {
-      const earliestYear = Number(earliestTxDate.slice(0, 4)) || currentYear;
-      const startYear = Math.max(currentYear - 5, Math.min(earliestYear, currentYear - 3));
-      const pts: HistoryPoint[] = [];
-      for (let y = startYear; y <= currentYear; y++) {
-        const dateISO = y === currentYear ? todayISO : `${y}-12-31`;
-        pts.push(makePoint(dateISO, String(y)));
-      }
-      return { rangeLabel: t.modals.yearlyTrend, points: pts };
-    }
-
-    if (historyFilter === 'all') {
-      const startDt = parseLocalDate(earliestTxDate) || new Date(currentYear, currentMonth - 5, 1);
-      const monthsDiff =
-        (currentYear - startDt.getFullYear()) * 12 + (currentMonth - startDt.getMonth());
-
-      if (monthsDiff <= 5) {
-        const pts: HistoryPoint[] = [];
-        for (let i = 5; i >= 0; i--) {
-          const d = new Date(currentYear, currentMonth - i, 1);
-          const dateISO =
-            i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
-          pts.push(makePoint(dateISO, formatShortMonth(dateISO, lang)));
-        }
-        return { rangeLabel: t.common.allTime, points: pts };
-      }
-
-      const targetCount = Math.min(7, monthsDiff + 1);
-      const pts: HistoryPoint[] = [];
-      const seenDates = new Set<string>();
-      for (let idx = 0; idx < targetCount; idx++) {
-        const ratio = targetCount === 1 ? 1 : idx / (targetCount - 1);
-        const offsetMonths = Math.round(ratio * monthsDiff);
-        const d = new Date(startDt.getFullYear(), startDt.getMonth() + offsetMonths, 1);
-        const isLast = idx === targetCount - 1;
-        const dateISO = isLast ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
-        if (seenDates.has(dateISO)) continue;
-        seenDates.add(dateISO);
-        const label =
-          monthsDiff > 11
-            ? formatShortMonthYear(dateISO, lang)
-            : formatShortMonth(dateISO, lang);
-        pts.push(makePoint(dateISO, label));
-      }
-      return { rangeLabel: t.common.allTime, points: pts };
-    }
-
-    // Custom date range
-    const safeStart = customStart && customEnd && customStart <= customEnd ? customStart : customEnd || todayISO;
-    const safeEnd = customStart && customEnd && customStart <= customEnd ? customEnd : customStart || todayISO;
-    const startDt = parseLocalDate(safeStart) || now;
-    const endDt = parseLocalDate(safeEnd) || now;
-    const diffDays = Math.max(
-      0,
-      Math.round((endDt.getTime() - startDt.getTime()) / (1000 * 60 * 60 * 24))
-    );
-
-    const pts: HistoryPoint[] = [];
-    if (diffDays === 0) {
-      pts.push(makePoint(safeEnd, formatShortDayMonth(safeEnd, lang)));
-    } else {
-      const steps = Math.min(6, Math.max(2, Math.min(diffDays + 1, 6)));
-      const seen = new Set<string>();
-      for (let i = 0; i < steps; i++) {
-        const dayOffset = Math.round((i / (steps - 1)) * diffDays);
-        const d = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate() + dayOffset);
-        const dateISO = i === steps - 1 ? safeEnd : toISODate(d);
-        if (seen.has(dateISO)) continue;
-        seen.add(dateISO);
-        const label =
-          diffDays > 180
-            ? formatShortMonthYear(dateISO, lang)
-            : formatShortDayMonth(dateISO, lang);
-        pts.push(makePoint(dateISO, label));
-      }
-    }
-
-    return {
-      rangeLabel: `${formatShortDayMonth(safeStart, lang)} – ${formatShortDayMonth(safeEnd, lang)}`,
-      points: pts,
-    };
-  }, [historyFilter, customStart, customEnd, todayISO, earliestTxDate, transactions, wallets, savingsList, summary, lang, t.modals.lastSixMonths, t.modals.yearlyTrend, t.common.allTime]);
-
-  // Chart coordinates
-  const chartGeometry = useMemo(() => {
-    const width = 360;
-    const height = 142;
-    const padX = 16;
-    const padY = 18;
-
-    const values = points.map((p) => p.netWorth);
-    const minVal = values.length > 0 ? Math.min(...values) : 0;
-    const maxVal = values.length > 0 ? Math.max(...values) : 0;
-    const span = maxVal - minVal;
-
-    const coords = points.map((pt, idx) => {
-      const x =
-        points.length <= 1
-          ? width / 2
-          : padX + (idx / (points.length - 1)) * (width - padX * 2);
-      const y =
-        span === 0
-          ? height / 2
-          : height - padY - ((pt.netWorth - minVal) / span) * (height - padY * 2);
-      return { ...pt, x, y };
-    });
-
-    const linePath = coords
-      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-      .join(' ');
-
-    const areaPath =
-      coords.length > 1
-        ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${height - padY} L ${coords[0].x.toFixed(1)} ${height - padY} Z`
-        : '';
-
-    const zeroY =
-      span > 0 && minVal < 0 && maxVal > 0
-        ? height - padY - ((0 - minVal) / span) * (height - padY * 2)
-        : null;
-
-    return { width, height, padX, padY, coords, linePath, areaPath, zeroY };
-  }, [points]);
-
-  const activePointIdx =
-    selectedPointIdx !== null && selectedPointIdx < chartGeometry.coords.length
-      ? selectedPointIdx
-      : chartGeometry.coords.length - 1;
-  const activePoint = chartGeometry.coords[activePointIdx] || null;
-
-  // Asset breakdown items: Wallets & Cash first, then Savings & Investments, then others
+  // Asset breakdown items: Wallets & Cash first, then Savings & Investments, then Lent
   const assetGroups = useMemo(() => {
     return [
       {
@@ -466,9 +135,12 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
         amount: summary.totalLend,
         emptyText: t.modals.noActiveLent,
         subHint: t.modals.tapToViewRecords,
-        children: summary.activeLendItems.map(({ tx, due }) => ({
+        children: summary.activeLendItems.map(({ tx, due, personName, entryCount }) => ({
           key: `lend-${tx.id}`,
-          label: tx.title || t.dashboard.lentReceivable,
+          label:
+            entryCount && entryCount > 1
+              ? `${personName || tx.title || t.dashboard.lentReceivable} (${entryCount})`
+              : personName || tx.title || t.dashboard.lentReceivable,
           value: due,
           onClick: () => {
             onClose();
@@ -502,13 +174,6 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
     [assetGroups]
   );
 
-  const filterTabs: Array<{ id: HistoryFilter; label: string }> = [
-    { id: 'monthly', label: t.common.monthlyByMonth },
-    { id: 'yearly', label: t.common.yearlyByYear },
-    { id: 'all', label: t.common.allTime },
-    { id: 'custom', label: t.common.custom },
-  ];
-
   const isNegativeNetWorth = summary.netWorth < 0;
 
   return (
@@ -535,7 +200,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
                   ref={ratioBadgeRef}
                   type="button"
                   aria-expanded={showRatioPopup}
-                  aria-describedby={showRatioPopup ? `nw-ratio-tip-${chartGradId}` : undefined}
+                  aria-describedby={showRatioPopup ? `nw-ratio-tip-${tooltipId}` : undefined}
                   onMouseEnter={() => setRatioHoverOpen(true)}
                   onMouseLeave={() => setRatioHoverOpen(false)}
                   onClick={(e) => {
@@ -609,7 +274,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
         {showRatioPopup && combinedMagnitude > 0 && (
           <div
             ref={ratioPopoverRef}
-            id={`nw-ratio-tip-${chartGradId}`}
+            id={`nw-ratio-tip-${tooltipId}`}
             role="tooltip"
             onMouseEnter={() => setRatioHoverOpen(true)}
             onMouseLeave={() => setRatioHoverOpen(false)}
@@ -643,233 +308,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
         )}
       </div>
 
-      {/* 2. Net Worth History with Interactive Filtering */}
-      <section className="rounded-[18px] border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-2.5 flex items-center justify-between gap-2">
-          <h4 className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
-            {t.modals.netWorthHistoryTitle}
-          </h4>
-          <span className="shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            {rangeLabel}
-          </span>
-        </div>
-
-        {/* 4-Option Filter Bar */}
-        <div
-          role="tablist"
-          aria-label={t.modals.selectTimePeriod}
-          className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-slate-200/80 bg-[#F7FAF8] p-1 dark:border-slate-800 dark:bg-slate-950/70"
-        >
-          {filterTabs.map((tab) => {
-            const isActive = historyFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => {
-                  setHistoryFilter(tab.id);
-                  setSelectedPointIdx(null);
-                }}
-                className={`min-h-[34px] cursor-pointer whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
-                  isActive
-                    ? 'bg-white font-bold text-[#146C43] shadow-xs dark:bg-slate-800 dark:text-emerald-400'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="block truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Custom Date Range Pickers */}
-        {historyFilter === 'custom' && (
-          <div className="mb-3 grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              <span>{t.modals.startDateLabel}</span>
-              <input
-                type="date"
-                value={customStart}
-                max={customEnd || todayISO}
-                onChange={(e) => {
-                  setCustomStart(e.target.value);
-                  setSelectedPointIdx(null);
-                }}
-                className="min-h-[36px] rounded-lg border border-slate-200 bg-[#F7FAF8] px-2 py-1.5 text-xs font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              <span>{t.modals.endDateLabel}</span>
-              <input
-                type="date"
-                value={customEnd}
-                min={customStart || undefined}
-                max={todayISO}
-                onChange={(e) => {
-                  setCustomEnd(e.target.value);
-                  setSelectedPointIdx(null);
-                }}
-                className="min-h-[36px] rounded-lg border border-slate-200 bg-[#F7FAF8] px-2 py-1.5 text-xs font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </label>
-          </div>
-        )}
-
-        {/* Interactive SVG Area + Line Chart */}
-        <div className="rounded-xl border border-slate-200/75 bg-[#F8FAF9] p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-          <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-            <span className="truncate text-slate-500 dark:text-slate-400">
-              {activePoint
-                ? `${activePoint.label} · ${formatDisplayDate(activePoint.date, lang)}`
-                : t.modals.tapPointToInspect}
-            </span>
-            {activePoint && (
-              <strong
-                className={`font-mono-num shrink-0 font-bold tabular-nums ${
-                  activePoint.netWorth < 0
-                    ? 'text-[#D94848] dark:text-rose-400'
-                    : 'text-[#146C43] dark:text-emerald-400'
-                }`}
-              >
-                {formatMoney(activePoint.netWorth, currency)}
-              </strong>
-            )}
-          </div>
-
-          <svg
-            viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-            role="img"
-            aria-label={t.modals.netWorthHistoryTitle}
-            className="block h-[138px] w-full overflow-visible"
-          >
-            <defs>
-              <linearGradient id={`nw-area-${chartGradId}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#146c43" stopOpacity="0.26" />
-                <stop offset="100%" stopColor="#146c43" stopOpacity="0.01" />
-              </linearGradient>
-            </defs>
-
-            {/* Bottom Baseline */}
-            <line
-              x1={chartGeometry.padX}
-              y1={chartGeometry.height - chartGeometry.padY}
-              x2={chartGeometry.width - chartGeometry.padX}
-              y2={chartGeometry.height - chartGeometry.padY}
-              className="stroke-slate-300/80 dark:stroke-slate-700/80"
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
-
-            {/* Optional Zero Line when Net Worth crosses 0 */}
-            {chartGeometry.zeroY !== null && (
-              <line
-                x1={chartGeometry.padX}
-                y1={chartGeometry.zeroY}
-                x2={chartGeometry.width - chartGeometry.padX}
-                y2={chartGeometry.zeroY}
-                className="stroke-slate-400/50 dark:stroke-slate-600/60"
-                strokeWidth="1"
-                strokeDasharray="2 3"
-              />
-            )}
-
-            {/* Area Fill */}
-            {chartGeometry.areaPath && (
-              <path d={chartGeometry.areaPath} fill={`url(#nw-area-${chartGradId})`} />
-            )}
-
-            {/* Trend Line */}
-            {chartGeometry.linePath && (
-              <path
-                d={chartGeometry.linePath}
-                fill="none"
-                stroke="#146C43"
-                className="dark:stroke-emerald-400"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-
-            {/* Active Vertical Guide */}
-            {activePoint && (
-              <line
-                x1={activePoint.x}
-                y1={activePoint.y}
-                x2={activePoint.x}
-                y2={chartGeometry.height - chartGeometry.padY}
-                stroke="#146C43"
-                className="opacity-25 dark:stroke-emerald-400"
-                strokeWidth="1"
-                strokeDasharray="2 2"
-              />
-            )}
-
-            {/* Interactive Data Points */}
-            {chartGeometry.coords.map((pt, idx) => {
-              const isSelected = idx === activePointIdx;
-              return (
-                <g
-                  key={`${pt.date}-${idx}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${pt.label}: ${formatMoney(pt.netWorth, currency)}`}
-                  onClick={() => setSelectedPointIdx(idx)}
-                  onMouseEnter={() => setSelectedPointIdx(idx)}
-                  onFocus={() => setSelectedPointIdx(idx)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedPointIdx(idx);
-                    }
-                  }}
-                  className="cursor-pointer outline-none"
-                >
-                  {/* Generous invisible hit area for mobile touch */}
-                  <circle cx={pt.x} cy={pt.y} r="15" fill="transparent" />
-                  {isSelected && (
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r="8.5"
-                      className="fill-[#146C43]/18 dark:fill-emerald-400/20"
-                    />
-                  )}
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isSelected ? '5' : '3.8'}
-                    className="fill-[#146C43] stroke-white dark:fill-emerald-400 dark:stroke-slate-900"
-                    strokeWidth="2"
-                  />
-                </g>
-              );
-            })}
-          </svg>
-
-          {/* X-Axis Labels */}
-          <div className="mt-1.5 flex items-center justify-between px-0.5 text-[10px] font-medium text-slate-400 dark:text-slate-500">
-            {chartGeometry.coords.map((pt, idx) => (
-              <button
-                key={`lbl-${pt.date}-${idx}`}
-                type="button"
-                onClick={() => setSelectedPointIdx(idx)}
-                className={`cursor-pointer truncate px-0.5 transition-colors ${
-                  idx === activePointIdx
-                    ? 'font-bold text-[#146C43] dark:text-emerald-400'
-                    : 'hover:text-slate-600 dark:hover:text-slate-300'
-                }`}
-              >
-                {pt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Asset Breakdown */}
+      {/* 2. Asset Breakdown */}
       <section className="rounded-[18px] border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <h4 className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
@@ -965,7 +404,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
         </div>
       </section>
 
-      {/* 4. Liabilities Breakdown */}
+      {/* 3. Liabilities Breakdown */}
       <section className="rounded-[18px] border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <h4 className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
@@ -1020,7 +459,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
                 </p>
               ) : (
                 <div className="space-y-1">
-                  {summary.activeBorrowItems.map(({ tx, due }) => (
+                  {summary.activeBorrowItems.map(({ tx, due, personName, entryCount }) => (
                     <button
                       key={`borrow-${tx.id}`}
                       type="button"
@@ -1031,7 +470,12 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
                       className="flex min-h-[36px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-white dark:hover:bg-slate-800/70"
                     >
                       <span className="truncate text-slate-600 dark:text-slate-300">
-                        {tx.title || t.dashboard.borrowedPayable}
+                        {personName || tx.title || t.dashboard.borrowedPayable}
+                        {entryCount && entryCount > 1 ? (
+                          <span className="ml-1.5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                            ({entryCount})
+                          </span>
+                        ) : null}
                       </span>
                       <span className="flex shrink-0 items-center gap-1">
                         <span className="font-mono-num font-semibold tabular-nums text-[#D94848] dark:text-rose-400">

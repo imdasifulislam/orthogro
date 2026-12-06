@@ -45,6 +45,7 @@ import {
   getTodayISO,
   parseLocalDate,
 } from '../utils/format';
+import { groupActiveDebtsByPerson } from '../utils/debtGrouping';
 import { CategoryPieChart } from './CategoryPieChart';
 import { SwipeableTransaction } from './SwipeableTransaction';
 
@@ -572,7 +573,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [showNetWorthTrendNote, setShowNetWorthTrendNote] = useState(false);
   const [showIncExpInsightNote, setShowIncExpInsightNote] = useState(false);
   const [quickBalanceTab, setQuickBalanceTab] = useState<
-    'wallets' | 'savings' | 'lendBorrow' | null
+    'wallets' | 'savings' | 'lent' | 'liabilities' | null
   >(null);
   const goalsCardRef = useRef<HTMLDivElement | null>(null);
   const netWorthCardRef = useRef<HTMLDivElement | null>(null);
@@ -1054,9 +1055,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [quickBalanceTab]);
 
-  const QUICK_BALANCE_TABS = ['wallets', 'savings', 'lendBorrow'] as const;
+  const QUICK_ASSET_TABS = ['wallets', 'savings', 'lent'] as const;
 
   const handleQuickSheetSwipeStart = (clientX: number, clientY: number) => {
+    if (!quickBalanceTab || quickBalanceTab === 'liabilities') return;
     quickSheetSwipeRef.current = {
       startX: clientX,
       startY: clientY,
@@ -1068,7 +1070,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const handleQuickSheetSwipeMove = (clientX: number, clientY: number) => {
     const state = quickSheetSwipeRef.current;
-    if (!state.dragging || !quickBalanceTab) return;
+    if (!state.dragging || !quickBalanceTab || quickBalanceTab === 'liabilities') return;
     const dx = clientX - state.startX;
     const dy = clientY - state.startY;
     if (!state.axis) {
@@ -1078,10 +1080,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     if (state.axis === 'horizontal') {
       didQuickSheetSwipeRef.current = true;
       setIsSwipingQuickSheet(true);
-      const tabIdx = QUICK_BALANCE_TABS.indexOf(quickBalanceTab);
+      const tabIdx = QUICK_ASSET_TABS.indexOf(quickBalanceTab);
       const atEdge =
         (tabIdx === 0 && dx > 0) ||
-        (tabIdx === QUICK_BALANCE_TABS.length - 1 && dx < 0);
+        (tabIdx === QUICK_ASSET_TABS.length - 1 && dx < 0);
       const damped = atEdge ? dx * 0.25 : dx * 0.65;
       setQuickSheetSwipeX(Math.max(-90, Math.min(90, damped)));
     }
@@ -1091,12 +1093,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     const state = quickSheetSwipeRef.current;
     if (!state.dragging) return;
     state.dragging = false;
-    if (state.axis === 'horizontal' && quickBalanceTab) {
-      const tabIdx = QUICK_BALANCE_TABS.indexOf(quickBalanceTab);
-      if (quickSheetSwipeX < -32 && tabIdx < QUICK_BALANCE_TABS.length - 1) {
-        setQuickBalanceTab(QUICK_BALANCE_TABS[tabIdx + 1]);
+    if (state.axis === 'horizontal' && quickBalanceTab && quickBalanceTab !== 'liabilities') {
+      const tabIdx = QUICK_ASSET_TABS.indexOf(quickBalanceTab);
+      if (quickSheetSwipeX < -32 && tabIdx < QUICK_ASSET_TABS.length - 1) {
+        setQuickBalanceTab(QUICK_ASSET_TABS[tabIdx + 1]);
       } else if (quickSheetSwipeX > 32 && tabIdx > 0) {
-        setQuickBalanceTab(QUICK_BALANCE_TABS[tabIdx - 1]);
+        setQuickBalanceTab(QUICK_ASSET_TABS[tabIdx - 1]);
       }
       window.setTimeout(() => {
         didQuickSheetSwipeRef.current = false;
@@ -1107,17 +1109,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     setQuickSheetSwipeX(0);
   };
 
-  const activeDebtItems = useMemo(() => {
-    const items: Array<{ tx: Transaction; due: number }> = [];
-    transactions.forEach((tx) => {
-      if ((tx.type === 'lend' || tx.type === 'borrow') && !tx.resolved) {
-        const due = tx.remainingBalance !== undefined ? tx.remainingBalance : tx.amount;
-        if (due > 0) items.push({ tx, due });
-      }
-    });
-    items.sort((a, b) => b.due - a.due);
-    return items;
-  }, [transactions]);
+  const { activeBorrowItems, activeLendItems } = useMemo(() => {
+    return {
+      activeBorrowItems: groupActiveDebtsByPerson(
+        transactions,
+        'borrow',
+        t.dashboard.borrowedPayable
+      ),
+      activeLendItems: groupActiveDebtsByPerson(
+        transactions,
+        'lend',
+        t.dashboard.lentReceivable
+      ),
+    };
+  }, [transactions, t.dashboard.borrowedPayable, t.dashboard.lentReceivable]);
 
   const metrics = useMemo(() => {
     const now = new Date();
@@ -1842,18 +1847,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
               <div className="relative z-10">
                 {/* Top Header: Title & Date + Breakdown Cue */}
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 sm:text-xs">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 sm:text-xs">
                     {t.dashboard.netWorth}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400/85 sm:text-xs">
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-slate-400/85 sm:text-xs">
                     <span>{formatDisplayDate(getTodayISO(), lang)}</span>
                     <ChevronRight className="h-3.5 w-3.5 text-slate-400/75 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-blue-300" />
                   </span>
                 </div>
 
-                {/* Main Amount + Interactive Trend Indicator */}
-                <div className="mb-2.5 flex flex-nowrap items-center gap-2">
+                {/* Main Amount + Trend Indicator */}
+                <div className="mb-2.5 flex min-w-0 flex-nowrap items-center gap-2">
                   <div className="font-mono-num min-w-0 truncate text-[24px] leading-tight font-bold tracking-tight tabular-nums sm:text-[28px]">
                     <AnimatedMoneyValue
                       value={metrics.absoluteNetWorth}
@@ -1910,8 +1915,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
                 </button>
 
-                {/* Card Footer: 1-Tap Quick-Jump Buttons */}
-                <div className="grid grid-cols-3 gap-1.5 border-t border-white/[0.08] pt-2.5 sm:gap-2">
+                {/* Card Footer: 2 Clean Quick-Action Buttons (Total Assets & Total Liabilities) */}
+                <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-2.5">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1919,36 +1924,23 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       setQuickBalanceTab('wallets');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.06] px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:border-white/15 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.07] px-3 py-2 text-[11.5px] font-semibold text-slate-100 transition-colors hover:border-emerald-300/30 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
                   >
-                    <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                    <span className="truncate">{t.dashboard.quickWalletsShort}</span>
+                    <TrendingUp className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <span className="truncate">{t.modals.totalAssetsLabel}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setQuickBalanceTab('savings');
+                      setQuickBalanceTab('liabilities');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.06] px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:border-white/15 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.07] px-3 py-2 text-[11.5px] font-semibold text-slate-100 transition-colors hover:border-purple-300/30 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
                   >
-                    <PiggyBank className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                    <span className="truncate">{t.dashboard.quickSavingsShort}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setQuickBalanceTab('lendBorrow');
-                    }}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.06] px-2 py-1.5 text-[11px] font-semibold text-slate-100 transition-colors hover:border-white/15 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
-                  >
-                    <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-violet-300" />
-                    <span className="truncate">{t.dashboard.quickLendBorrowShort}</span>
+                    <TrendingDown className="h-3.5 w-3.5 shrink-0 text-purple-300" />
+                    <span className="truncate">{t.modals.totalLiabilitiesLabel}</span>
                   </button>
                 </div>
               </div>
@@ -3379,77 +3371,105 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <span className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
             </div>
 
-            {/* Sheet Header */}
-            <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-2.5 sm:px-5 sm:pt-4">
-              <h3 className="text-base font-bold text-[#102A43] dark:text-slate-100">
-                {t.dashboard.quickBalancesTitle}
-              </h3>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuickBalanceTab(null);
-                    onOpenDrilldown('netWorth', null, 'all');
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#16845B] transition-colors hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
-                >
-                  <span>{t.dashboard.quickFullBreakdown}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={t.common.close}
-                  onClick={() => setQuickBalanceTab(null)}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
+            {/* Sheet Header: Total Assets (Wallets + Savings + Lent) OR Total Liabilities (Borrowed) */}
+            {(() => {
+              const isLiabilitiesSheet = quickBalanceTab === 'liabilities';
+              const sheetTotalAssets =
+                metrics.availableCashBalance + metrics.totalSavings + metrics.dispLend;
 
-            {/* 3-Tab Switcher */}
-            <div className="px-4 pb-3 sm:px-5">
-              <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
-                <button
-                  type="button"
-                  onClick={() => setQuickBalanceTab('wallets')}
-                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
-                    quickBalanceTab === 'wallets'
-                      ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <Wallet className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{t.dashboard.quickWalletsShort}</span>
-                </button>
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-2 px-4 pt-2 pb-2.5 sm:px-5 sm:pt-4">
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        {isLiabilitiesSheet
+                          ? t.modals.totalLiabilitiesLabel
+                          : t.modals.totalAssetsLabel}
+                      </h3>
+                      <div
+                        className={`font-mono-num mt-0.5 truncate text-xl font-extrabold tabular-nums ${
+                          isLiabilitiesSheet
+                            ? 'text-purple-700 dark:text-purple-400'
+                            : 'text-[#16845B] dark:text-emerald-400'
+                        }`}
+                      >
+                        {formatMoney(
+                          isLiabilitiesSheet ? metrics.dispBorrow : sheetTotalAssets,
+                          currency
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickBalanceTab(null);
+                          onOpenDrilldown('netWorth', null, 'all');
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#16845B] transition-colors hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                      >
+                        <span>{t.dashboard.quickFullBreakdown}</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t.common.close}
+                        onClick={() => setQuickBalanceTab(null)}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => setQuickBalanceTab('savings')}
-                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
-                    quickBalanceTab === 'savings'
-                      ? 'bg-white text-sky-700 shadow-xs dark:bg-slate-900 dark:text-sky-400'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <PiggyBank className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{t.dashboard.quickSavingsShort}</span>
-                </button>
+                  {/* 3-Tab Switcher for Total Assets: Wallets | Savings | Lent */}
+                  {!isLiabilitiesSheet && (
+                    <div className="px-4 pb-3 sm:px-5">
+                      <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
+                        <button
+                          type="button"
+                          onClick={() => setQuickBalanceTab('wallets')}
+                          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
+                            quickBalanceTab === 'wallets'
+                              ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
+                              : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          <Wallet className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{t.dashboard.quickWalletsShort}</span>
+                        </button>
 
-                <button
-                  type="button"
-                  onClick={() => setQuickBalanceTab('lendBorrow')}
-                  className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
-                    quickBalanceTab === 'lendBorrow'
-                      ? 'bg-white text-violet-700 shadow-xs dark:bg-slate-900 dark:text-violet-400'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{t.dashboard.quickLendBorrowShort}</span>
-                </button>
-              </div>
-            </div>
+                        <button
+                          type="button"
+                          onClick={() => setQuickBalanceTab('savings')}
+                          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
+                            quickBalanceTab === 'savings'
+                              ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
+                              : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          <PiggyBank className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{t.dashboard.quickSavingsShort}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setQuickBalanceTab('lent')}
+                          className={`flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-all ${
+                            quickBalanceTab === 'lent'
+                              ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-900 dark:text-blue-400'
+                              : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{t.common.lend}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {/* Scrollable & Horizontally Swipeable Body */}
             <div
@@ -3550,12 +3570,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
               {quickBalanceTab === 'savings' && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-200/70 bg-sky-50/70 px-3.5 py-2.5 dark:border-sky-900/50 dark:bg-sky-950/30">
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/30">
                     <div className="min-w-0">
-                      <div className="text-[11px] font-semibold text-sky-700/80 dark:text-sky-300/80">
+                      <div className="text-[11px] font-semibold text-emerald-700/80 dark:text-emerald-300/80">
                         {t.dashboard.quickTotalSavings}
                       </div>
-                      <div className="font-mono-num truncate text-lg font-extrabold tabular-nums text-sky-700 dark:text-sky-400">
+                      <div className="font-mono-num truncate text-lg font-extrabold tabular-nums text-[#16845B] dark:text-emerald-400">
                         {formatMoney(metrics.totalSavings, currency)}
                       </div>
                     </div>
@@ -3567,7 +3587,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           setQuickBalanceTab(null);
                           onAddAccount('savings');
                         }}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-sky-700 active:scale-95"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-[#16845B] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#13704D] active:scale-95"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>{t.dashboard.addSavingsAccount}</span>
@@ -3593,7 +3613,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                               setQuickBalanceTab(null);
                               onOpenDrilldown('savings', s, 'all');
                             }}
-                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-sky-500/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-sky-700/60 dark:hover:bg-slate-800/70"
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-[#16845B]/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-emerald-700/60 dark:hover:bg-slate-800/70"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <CategoryIconBadge style={style} size="sm" />
@@ -3602,7 +3622,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <span className="font-mono-num text-sm font-extrabold tabular-nums text-sky-700 dark:text-sky-400">
+                              <span
+                                className={`font-mono-num text-sm font-extrabold tabular-nums ${
+                                  bal < 0
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-[#16845B] dark:text-emerald-400'
+                                }`}
+                              >
                                 {formatMoney(bal, currency)}
                               </span>
                               <ChevronRight className="h-4 w-4 text-slate-300 dark:text-slate-600" />
@@ -3615,115 +3641,140 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 </div>
               )}
 
-              {quickBalanceTab === 'lendBorrow' && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (didQuickSheetSwipeRef.current) return;
-                        setQuickBalanceTab(null);
-                        onOpenDrilldown('lend', null, 'all');
-                      }}
-                      className="flex cursor-pointer flex-col rounded-2xl border border-blue-200/70 bg-blue-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-blue-400/70 dark:border-blue-900/50 dark:bg-blue-950/30"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-[11px] font-bold text-blue-700 dark:text-blue-400">
-                          {t.dashboard.lentReceivable}
-                        </span>
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-blue-400" />
-                      </div>
-                      <span className="font-mono-num mt-1 truncate text-base font-extrabold tabular-nums text-blue-700 dark:text-blue-400">
-                        {formatMoney(metrics.dispLend, currency)}
-                      </span>
-                    </button>
+              {(quickBalanceTab === 'lent' || quickBalanceTab === 'liabilities') && (() => {
+                const isLendView = quickBalanceTab === 'lent';
+                const focusedItems = isLendView ? activeLendItems : activeBorrowItems;
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (didQuickSheetSwipeRef.current) return;
-                        setQuickBalanceTab(null);
-                        onOpenDrilldown('borrow', null, 'all');
-                      }}
-                      className="flex cursor-pointer flex-col rounded-2xl border border-purple-200/70 bg-purple-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-purple-400/70 dark:border-purple-900/50 dark:bg-purple-950/30"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-[11px] font-bold text-purple-700 dark:text-purple-400">
-                          {t.dashboard.borrowedPayable}
-                        </span>
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-purple-400" />
+                return (
+                  <div className="space-y-2.5">
+                    {isLendView ? (
+                      <div className="flex items-center justify-between gap-2 rounded-2xl border border-blue-200/70 bg-blue-50/70 px-3.5 py-2.5 dark:border-blue-900/50 dark:bg-blue-950/30">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-blue-700/80 dark:text-blue-300/80">
+                            {t.dashboard.quickTotalLent}
+                          </div>
+                          <div className="font-mono-num truncate text-lg font-extrabold tabular-nums text-blue-700 dark:text-blue-400">
+                            {formatMoney(metrics.dispLend, currency)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (didQuickSheetSwipeRef.current) return;
+                            setQuickBalanceTab(null);
+                            onOpenDrilldown('lend', null, 'all');
+                          }}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-xl bg-white/90 px-2.5 py-1.5 text-xs font-bold text-blue-700 shadow-2xs transition-colors hover:bg-white active:scale-95 dark:bg-slate-900/80 dark:text-blue-300 dark:hover:bg-slate-900"
+                        >
+                          <span>{t.dashboard.quickViewHistory}</span>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                      <span className="font-mono-num mt-1 truncate text-base font-extrabold tabular-nums text-purple-700 dark:text-purple-400">
-                        {formatMoney(metrics.dispBorrow, currency)}
-                      </span>
-                    </button>
-                  </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-purple-700 dark:text-purple-400">
+                            {t.dashboard.borrowedPayable}
+                          </span>
+                          <span className="font-mono-num shrink-0 rounded-full bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-purple-700 dark:bg-purple-950/70 dark:text-purple-300">
+                            {activeBorrowItems.length}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (didQuickSheetSwipeRef.current) return;
+                            setQuickBalanceTab(null);
+                            onOpenDrilldown('borrow', null, 'all');
+                          }}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-lg px-2 py-0.5 text-[11px] font-bold text-purple-700 transition-colors hover:bg-purple-50 active:scale-95 dark:text-purple-400 dark:hover:bg-purple-950/40"
+                        >
+                          <span>{t.dashboard.quickViewHistory}</span>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
 
-                  {activeDebtItems.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-slate-400 dark:text-slate-500">
-                      {t.dashboard.quickNoActiveDebts}
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <div className="px-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                        {t.dashboard.quickActiveRecords} ({activeDebtItems.length})
-                      </div>
-                      {activeDebtItems.map(({ tx, due }) => {
-                        const isLend = tx.type === 'lend';
-                        return (
+                    {/* Person-Grouped Active List (Matches Lent-Borrow Drilldown Item Design) */}
+                    {focusedItems.length === 0 ? (
+                      <p className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">
+                        {isLendView ? t.modals.noActiveLent : t.modals.noActiveBorrowed}
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {focusedItems.map((group) => (
                           <button
-                            key={tx.id}
+                            key={`${group.type}-${group.personKey}`}
                             type="button"
                             onClick={() => {
                               if (didQuickSheetSwipeRef.current) return;
                               setQuickBalanceTab(null);
-                              onInspectDebt(tx);
+                              onInspectDebt(group.representativeTx);
                             }}
-                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-slate-700 dark:hover:bg-slate-800/70"
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                           >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                                    isLend
-                                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300'
-                                      : 'bg-purple-100 text-purple-700 dark:bg-purple-950/70 dark:text-purple-300'
-                                  }`}
-                                >
-                                  {isLend
-                                    ? t.dashboard.lentReceivable
-                                    : t.dashboard.borrowedPayable}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
+                                  {group.personName}
                                 </span>
-                                <span className="truncate text-sm font-bold text-slate-800 dark:text-slate-100">
-                                  {tx.title}
+                                {group.entryCount > 1 && (
+                                  <span
+                                    className={`font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                      isLendView
+                                        ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                                        : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                                    }`}
+                                  >
+                                    {group.entryCount} {t.modals.entriesBadge}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                <span>
+                                  {t.modals.original}:{' '}
+                                  <span className="font-mono-num font-semibold tabular-nums">
+                                    {formatMoney(group.totalOriginal, currency)}
+                                  </span>
+                                </span>
+                                {group.latestRawDate && (
+                                  <span>· {formatDisplayDate(group.latestRawDate, lang)}</span>
+                                )}
+                                <span className="text-slate-400 dark:text-slate-500">
+                                  · {t.modals.tapForHistory}
                                 </span>
                               </div>
-                              {tx.rawDate && (
-                                <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
-                                  {formatDisplayDate(tx.rawDate, lang)}
-                                  {tx.wallet ? ` · ${tx.wallet}` : ''}
-                                </div>
-                              )}
                             </div>
+
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <span
-                                className={`font-mono-num text-sm font-extrabold tabular-nums ${
-                                  isLend
-                                    ? 'text-blue-700 dark:text-blue-400'
-                                    : 'text-purple-700 dark:text-purple-400'
-                                }`}
-                              >
-                                {formatMoney(due, currency)}
-                              </span>
+                              <div className="text-right">
+                                <div
+                                  className={`font-mono-num text-sm font-extrabold tabular-nums ${
+                                    isLendView
+                                      ? 'text-blue-700 dark:text-blue-400'
+                                      : 'text-purple-700 dark:text-purple-400'
+                                  }`}
+                                >
+                                  {formatMoney(group.totalDue, currency)}
+                                </div>
+                                {group.totalPaid > 0 && (
+                                  <div className="font-mono-num text-[10px] font-semibold tabular-nums text-[#16845B] dark:text-emerald-400">
+                                    {isLendView
+                                      ? t.modals.totalReceivedLabel
+                                      : t.modals.totalPaidLabel}
+                                    : {formatMoney(group.totalPaid, currency)}
+                                  </div>
+                                )}
+                              </div>
                               <ChevronRight className="h-4 w-4 text-slate-300 dark:text-slate-600" />
                             </div>
                           </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               </div>
             </div>
           </div>

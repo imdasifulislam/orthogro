@@ -62,6 +62,11 @@ import {
   TransactionTypeDrawer,
   type SelectableTransactionType,
 } from './components/TransactionTypeDrawer';
+import {
+  getPersonOpenDebtsFIFO,
+  getPersonRemainingDue,
+  getTxRemainingDue,
+} from './utils/debtGrouping';
 
 const AssistantDrawer = lazy(() =>
   import('./components/AssistantDrawer').then((m) => ({ default: m.AssistantDrawer }))
@@ -95,6 +100,10 @@ const ShareAppModal = lazy(() =>
 );
 const VideoTutorialModal = lazy(() =>
   import('./components/VideoTutorialModal').then((m) => ({ default: m.VideoTutorialModal }))
+);
+import { OnboardingQuickSetup, type QuickSetupResult } from './components/OnboardingQuickSetup';
+const PostSetupLoginModal = lazy(() =>
+  import('./components/PostSetupLoginModal').then((m) => ({ default: m.PostSetupLoginModal }))
 );
 const TransactionForm = lazy(() =>
   import('./components/TransactionForm').then((m) => ({ default: m.TransactionForm }))
@@ -359,6 +368,7 @@ const RETURNING_USER_STORAGE_KEY = 'orthogro_returning_user_v1';
 const LAST_USER_HINT_STORAGE_KEY = 'orthogro_last_user_hint_v1';
 const ONBOARDING_CURRENCY_STORAGE_KEY = 'orthogro_onboarding_currency_v1';
 const TUTORIAL_SEEN_STORAGE_PREFIX = 'orthogro_tutorial_seen_v1_';
+const QUICK_SETUP_DONE_STORAGE_PREFIX = 'orthogro_quick_setup_done_v1_';
 const SUPPORTED_CURRENCIES: readonly CurrencySymbol[] = ['৳', '$', '€', '£', 'SAR', '₹'];
 
 function readStoredOnboardingCurrency(): CurrencySymbol {
@@ -384,6 +394,22 @@ function hasSeenTutorialForAccount(accountKey: string): boolean {
 function markTutorialSeenForAccount(accountKey: string) {
   try {
     localStorage.setItem(`${TUTORIAL_SEEN_STORAGE_PREFIX}${accountKey}`, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function hasCompletedQuickSetup(accountKey: string): boolean {
+  try {
+    return localStorage.getItem(`${QUICK_SETUP_DONE_STORAGE_PREFIX}${accountKey}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markQuickSetupDone(accountKey: string) {
+  try {
+    localStorage.setItem(`${QUICK_SETUP_DONE_STORAGE_PREFIX}${accountKey}`, '1');
   } catch {
     // ignore storage errors
   }
@@ -824,7 +850,13 @@ function OrthoGroApp() {
   const [showShareAppModal, setShowShareAppModal] = useState(false);
   const [showVideoTutorialModal, setShowVideoTutorialModal] = useState(false);
   const [videoTutorialMode, setVideoTutorialMode] = useState<VideoTutorialMode>('prompt');
-  const pendingOnboardingTutorialRef = useRef(false);
+  const [showQuickSetup, setShowQuickSetup] = useState(false);
+  const [showPostSetupLoginModal, setShowPostSetupLoginModal] = useState(false);
+  const [pendingPostSetupLoginPrompt, setPendingPostSetupLoginPrompt] = useState(false);
+  const [postSetupTimerElapsed, setPostSetupTimerElapsed] = useState(false);
+  const pendingQuickSetupRef = useRef(false);
+  const quickSetupSubmittingRef = useRef(false);
+  const quickSetupSavedInSessionRef = useRef(false);
   const [showTxTypeDrawer, setShowTxTypeDrawer] = useState(false);
   const [showTxFormDrawer, setShowTxFormDrawer] = useState(false);
   const backgroundHiddenAtRef = useRef<number | null>(null);
@@ -1183,6 +1215,13 @@ function OrthoGroApp() {
           const wasInGuestMode = localStorage.getItem(GUEST_STORAGE_KEYS.mode) === 'true';
           setCurrentUser(user);
           setIsGuest(false);
+          setShowPostSetupLoginModal(false);
+          setPendingPostSetupLoginPrompt(false);
+          setPostSetupTimerElapsed(false);
+          if (wasInGuestMode) {
+            markQuickSetupDone(user.uid);
+            markTutorialSeenForAccount(user.uid);
+          }
           localStorage.removeItem(GUEST_STORAGE_KEYS.mode);
           const hint: LastUserHint = {
             name: user.displayName || '',
@@ -1310,9 +1349,8 @@ function OrthoGroApp() {
                   // ignore storage errors
                 }
               }
-              if (!hasSeenTutorialForAccount(user.uid)) {
-                setVideoTutorialMode('prompt');
-                setShowVideoTutorialModal(true);
+              if (!hasCompletedQuickSetup(user.uid) && !wasInGuestMode) {
+                pendingQuickSetupRef.current = true;
               }
             } catch (err) {
               handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}`);
@@ -2293,25 +2331,54 @@ function OrthoGroApp() {
   const [showAddLaunchCue, setShowAddLaunchCue] = useState(false);
 
   useEffect(() => {
-    if (!isWorkspaceActive || hasPlayedAddLaunchRef.current) return;
+    if (!isWorkspaceActive || showQuickSetup || hasPlayedAddLaunchRef.current) return;
     hasPlayedAddLaunchRef.current = true;
     setShowAddLaunchCue(true);
-  }, [isWorkspaceActive]);
+  }, [isWorkspaceActive, showQuickSetup]);
 
   useEffect(() => {
     if (!showAddLaunchCue) return;
-    const timer = window.setTimeout(() => setShowAddLaunchCue(false), 5000);
+    const timer = window.setTimeout(() => setShowAddLaunchCue(false), 9000);
     return () => window.clearTimeout(timer);
   }, [showAddLaunchCue]);
+
   useEffect(() => {
-    if (!isWorkspaceActive || !pendingOnboardingTutorialRef.current) return;
-    pendingOnboardingTutorialRef.current = false;
+    if (!isWorkspaceActive || !pendingQuickSetupRef.current) return;
+    pendingQuickSetupRef.current = false;
     const accountKey = currentUser?.uid || 'guest';
-    if (!hasSeenTutorialForAccount(accountKey)) {
-      setVideoTutorialMode('prompt');
-      setShowVideoTutorialModal(true);
+    if (
+      !isReadOnlyPartner &&
+      !hasCompletedQuickSetup(accountKey) &&
+      transactions.length === 0 &&
+      budgetGoals.length === 0 &&
+      savingGoals.length === 0
+    ) {
+      quickSetupSavedInSessionRef.current = false;
+      setShowQuickSetup(true);
     }
-  }, [isWorkspaceActive, currentUser, isGuest]);
+  }, [
+    isWorkspaceActive,
+    currentUser,
+    isGuest,
+    isReadOnlyPartner,
+    transactions.length,
+    budgetGoals.length,
+    savingGoals.length,
+  ]);
+
+  // Auto-dismiss Quick Setup if an established cloud account's transactions sync in
+  useEffect(() => {
+    if (
+      showQuickSetup &&
+      currentUser &&
+      !quickSetupSubmittingRef.current &&
+      !quickSetupSavedInSessionRef.current &&
+      transactions.length > 0
+    ) {
+      markQuickSetupDone(currentUser.uid);
+      setShowQuickSetup(false);
+    }
+  }, [showQuickSetup, currentUser, transactions.length]);
 
   const hasOpenOverlay = Boolean(
     confirmDialog ||
@@ -2320,6 +2387,8 @@ function OrthoGroApp() {
       showNotificationsModal ||
       showAppLockModal ||
       showShareAppModal ||
+      showQuickSetup ||
+      showPostSetupLoginModal ||
       showVideoTutorialModal ||
       showTxTypeDrawer ||
       showTxFormDrawer ||
@@ -2340,6 +2409,54 @@ function OrthoGroApp() {
       isAssistantOpen ||
       isNoteModalOpen
   );
+
+  // Arm a 10-second timer after Quick Setup closes in Guest Mode so users experience the dashboard first
+  useEffect(() => {
+    if (
+      !pendingPostSetupLoginPrompt ||
+      postSetupTimerElapsed ||
+      !isWorkspaceActive ||
+      !isGuest ||
+      currentUser ||
+      showQuickSetup
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPostSetupTimerElapsed(true);
+    }, 10000);
+    return () => window.clearTimeout(timer);
+  }, [
+    pendingPostSetupLoginPrompt,
+    postSetupTimerElapsed,
+    isWorkspaceActive,
+    isGuest,
+    currentUser,
+    showQuickSetup,
+  ]);
+
+  // Present the Account Save & Login modal once 10s elapsed AND no other drawer/modal is open
+  useEffect(() => {
+    if (
+      !pendingPostSetupLoginPrompt ||
+      !postSetupTimerElapsed ||
+      !isWorkspaceActive ||
+      !isGuest ||
+      currentUser ||
+      hasOpenOverlay
+    ) {
+      return;
+    }
+    setShowPostSetupLoginModal(true);
+  }, [
+    pendingPostSetupLoginPrompt,
+    postSetupTimerElapsed,
+    isWorkspaceActive,
+    isGuest,
+    currentUser,
+    hasOpenOverlay,
+  ]);
+
   const isNonRootView =
     isWorkspaceActive && (activeTab !== 'home' || settingsView !== 'menu' || hasOpenOverlay);
 
@@ -2354,6 +2471,8 @@ function OrthoGroApp() {
     showNotificationsModal,
     showAppLockModal,
     showShareAppModal,
+    showQuickSetup,
+    showPostSetupLoginModal,
     showVideoTutorialModal,
     showTxTypeDrawer,
     showTxFormDrawer,
@@ -2385,6 +2504,8 @@ function OrthoGroApp() {
     showNotificationsModal,
     showAppLockModal,
     showShareAppModal,
+    showQuickSetup,
+    showPostSetupLoginModal,
     showVideoTutorialModal,
     showTxTypeDrawer,
     showTxFormDrawer,
@@ -2429,6 +2550,8 @@ function OrthoGroApp() {
     showNotificationsModal,
     showAppLockModal,
     showShareAppModal,
+    showQuickSetup,
+    showPostSetupLoginModal,
     showVideoTutorialModal,
     showTxTypeDrawer,
     showTxFormDrawer,
@@ -2490,6 +2613,23 @@ function OrthoGroApp() {
       }
       if (state.showShareAppModal) {
         setShowShareAppModal(false);
+        return;
+      }
+      if (state.showPostSetupLoginModal) {
+        setShowPostSetupLoginModal(false);
+        setPendingPostSetupLoginPrompt(false);
+        setPostSetupTimerElapsed(false);
+        return;
+      }
+      if (state.showQuickSetup) {
+        const accountKey = auth.currentUser?.uid || 'guest';
+        markQuickSetupDone(accountKey);
+        markTutorialSeenForAccount(accountKey);
+        setShowQuickSetup(false);
+        if (!auth.currentUser) {
+          setPendingPostSetupLoginPrompt(true);
+          setPostSetupTimerElapsed(false);
+        }
         return;
       }
       if (state.showVideoTutorialModal) {
@@ -2955,7 +3095,7 @@ function OrthoGroApp() {
   // Auth actions
   const handleGoogleLogin = async (fromNewUserOnboarding = false) => {
     if (fromNewUserOnboarding) {
-      pendingOnboardingTutorialRef.current = true;
+      pendingQuickSetupRef.current = true;
     }
     setIsSigningIn(true);
     try {
@@ -2963,7 +3103,7 @@ function OrthoGroApp() {
       setUnlockedAccountKey(getPinAccountKey(result.user.uid));
       notify('success', `${t.toasts.signedInAs} ${result.user.email}`);
     } catch (error) {
-      pendingOnboardingTutorialRef.current = false;
+      pendingQuickSetupRef.current = false;
       notify(
         'error',
         error instanceof Error ? error.message : t.toasts.googleSignInFailed
@@ -2987,10 +3127,13 @@ function OrthoGroApp() {
     if (isFreshGuestSession) {
       try {
         localStorage.removeItem(`${TUTORIAL_SEEN_STORAGE_PREFIX}guest`);
+        localStorage.removeItem(`${QUICK_SETUP_DONE_STORAGE_PREFIX}guest`);
       } catch {
         // ignore storage errors
       }
-      pendingOnboardingTutorialRef.current = true;
+      pendingQuickSetupRef.current = false;
+      quickSetupSavedInSessionRef.current = false;
+      setShowQuickSetup(true);
     }
     try {
       if (!localStorage.getItem(GUEST_STORAGE_KEYS.memos)) {
@@ -3005,7 +3148,329 @@ function OrthoGroApp() {
     localStorage.setItem(GUEST_STORAGE_KEYS.mode, 'true');
     setUnlockedAccountKey('guest');
     setIsGuest(true);
-    notify('info', t.toasts.guestModeStarted);
+    if (!fromNewUserOnboarding) {
+      notify('info', t.toasts.guestModeStarted);
+    }
+  };
+
+  const handleDismissPostSetupLogin = () => {
+    setShowPostSetupLoginModal(false);
+    setPendingPostSetupLoginPrompt(false);
+    setPostSetupTimerElapsed(false);
+  };
+
+  const handleSkipQuickSetup = () => {
+    const accountKey = currentUser?.uid || 'guest';
+    markQuickSetupDone(accountKey);
+    markTutorialSeenForAccount(accountKey);
+    quickSetupSavedInSessionRef.current = false;
+    setShowQuickSetup(false);
+    if (!currentUser && isGuest) {
+      setPendingPostSetupLoginPrompt(true);
+      setPostSetupTimerElapsed(false);
+    }
+  };
+
+  const handleSaveQuickSetup = async (result: QuickSetupResult) => {
+    const accountKey = currentUser?.uid || 'guest';
+    quickSetupSubmittingRef.current = true;
+    quickSetupSavedInSessionRef.current = true;
+    try {
+      const todayISO = getTodayISO();
+      const displayDate = formatDisplayDate(todayISO, currentLanguage);
+
+      const newTransactions: Transaction[] = [];
+      const netDeltaByAccount: Record<string, number> = {};
+
+      // Step 1: This month's Income / Salary entries
+      if (Array.isArray(result.incomes) && result.incomes.length > 0) {
+        result.incomes.forEach((entry) => {
+          const amt = parseFloat(entry.amount);
+          if (!Number.isFinite(amt) || amt <= 0) return;
+          const rawDate = entry.date || todayISO;
+          const category = (entry.category || workspace.incomeCategories[0] || 'Salary').slice(
+            0,
+            100
+          );
+          const wallet = (entry.wallet || workspace.wallets[0] || 'Cash').slice(0, 100);
+          const trimmedNote = entry.note.trim();
+
+          const tx: Transaction = {
+            id: generateSafeId('inc'),
+            title: (entry.title.trim() || category || t.common.income).slice(0, 200),
+            amount: amt,
+            type: 'income',
+            category,
+            wallet,
+            rawDate,
+            date: formatDisplayDate(rawDate, currentLanguage),
+            resolved: false,
+          };
+          if (trimmedNote) {
+            tx.note = trimmedNote.slice(0, 2000);
+          }
+          newTransactions.push(tx);
+          netDeltaByAccount[wallet] = (netDeltaByAccount[wallet] || 0) + amt;
+        });
+      }
+
+      // Step 2: This month's Expenses (multiple entries via default input system)
+      if (Array.isArray(result.expenses) && result.expenses.length > 0) {
+        result.expenses.forEach((entry) => {
+          const amt = parseFloat(entry.amount);
+          if (!Number.isFinite(amt) || amt <= 0) return;
+          const rawDate = entry.date || todayISO;
+          const category = (
+            entry.category ||
+            workspace.expenseCategories[0] ||
+            'Personal'
+          ).slice(0, 100);
+          const subCategory = entry.subCategory.trim().slice(0, 100);
+          const wallet = (entry.wallet || workspace.wallets[0] || 'Cash').slice(0, 100);
+          const trimmedNote = entry.note.trim();
+
+          const tx: Transaction = {
+            id: generateSafeId('exp'),
+            title: (entry.title.trim() || subCategory || category || t.common.expense).slice(
+              0,
+              200
+            ),
+            amount: amt,
+            type: 'expense',
+            category,
+            wallet,
+            rawDate,
+            date: formatDisplayDate(rawDate, currentLanguage),
+            resolved: false,
+          };
+          if (subCategory) {
+            tx.subCategory = subCategory;
+          }
+          if (trimmedNote) {
+            tx.note = trimmedNote.slice(0, 2000);
+          }
+          newTransactions.push(tx);
+          netDeltaByAccount[wallet] = (netDeltaByAccount[wallet] || 0) - amt;
+        });
+      }
+
+      // Step 3: Lend / Borrow opening records (no wallet deduction so current wallet balances remain exact)
+      if (Array.isArray(result.debts) && result.debts.length > 0) {
+        result.debts.forEach((d) => {
+          const person = d.person.trim().slice(0, 200);
+          if (person && Number.isFinite(d.amount) && d.amount > 0) {
+            newTransactions.push({
+              id: generateSafeId(d.type === 'lend' ? 'lend' : 'borrow'),
+              title: person,
+              amount: d.amount,
+              type: d.type,
+              category: 'General',
+              remainingBalance: d.amount,
+              rawDate: todayISO,
+              date: displayDate,
+              resolved: false,
+            });
+          }
+        });
+      }
+
+      // Step 4: Wallet & Savings current balances reconciled against Step 1 & 2 net changes
+      if (Array.isArray(result.accountBalances) && result.accountBalances.length > 0) {
+        const validAccountSet = new Set([...workspace.wallets, ...workspace.savingsList]);
+        result.accountBalances.forEach((ab) => {
+          if (
+            validAccountSet.has(ab.account) &&
+            Number.isFinite(ab.balance) &&
+            ab.balance >= 0
+          ) {
+            const existingDelta = netDeltaByAccount[ab.account] || 0;
+            const diff = ab.balance - existingDelta;
+            if (Math.abs(diff) > 0.0001) {
+              newTransactions.push({
+                id: generateSafeId('corr'),
+                title: `${t.toasts.balanceCorrection} (${ab.account})`.slice(0, 200),
+                amount: diff,
+                type: 'correction',
+                category: 'General',
+                wallet: ab.account,
+                rawDate: todayISO,
+                date: displayDate,
+                resolved: true,
+              });
+            }
+          }
+        });
+      }
+
+      if (newTransactions.length > 0) {
+        if (currentUser && activeOwnerId) {
+          const uid = activeOwnerId;
+          const batch = writeBatch(db);
+
+          newTransactions.forEach((tx) => {
+            const txDoc: Record<string, unknown> = {
+              ownerId: uid,
+              title: tx.title,
+              amount: tx.amount,
+              type: tx.type,
+              rawDate: tx.rawDate,
+              date: tx.date,
+              resolved: tx.resolved,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            if (tx.category) txDoc.category = tx.category;
+            if (tx.subCategory) txDoc.subCategory = tx.subCategory;
+            if (tx.wallet) txDoc.wallet = tx.wallet;
+            if (tx.remainingBalance !== undefined) txDoc.remainingBalance = tx.remainingBalance;
+            if (tx.note) txDoc.note = tx.note;
+            batch.set(doc(db, 'users', uid, 'transactions', tx.id), txDoc);
+          });
+
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, `users/${uid}/quickSetup`);
+          }
+        } else {
+          setTransactions((prev) =>
+            [...newTransactions, ...prev].sort((a, b) => b.rawDate.localeCompare(a.rawDate))
+          );
+        }
+      }
+
+      markQuickSetupDone(accountKey);
+      markTutorialSeenForAccount(accountKey);
+    } finally {
+      quickSetupSubmittingRef.current = false;
+    }
+  };
+
+  const handleFinishQuickSetup = ({ openFirstExpense }: { openFirstExpense: boolean }) => {
+    const accountKey = currentUser?.uid || 'guest';
+    markQuickSetupDone(accountKey);
+    markTutorialSeenForAccount(accountKey);
+    quickSetupSavedInSessionRef.current = false;
+    setShowQuickSetup(false);
+    setActiveTab('home');
+    notify('success', t.auth.onboarding.s7ToastReady);
+    if (!currentUser && isGuest) {
+      setPendingPostSetupLoginPrompt(true);
+      setPostSetupTimerElapsed(false);
+    }
+
+    if (openFirstExpense && !isReadOnlyPartner) {
+      setPendingRecurringBillId(null);
+      setEntries([
+        {
+          ...defaultEntry,
+          type: 'expense',
+          category: workspace.expenseCategories[0] || 'Family Maintenance',
+          subCategory: '',
+          title: '',
+          amount: '',
+        },
+      ]);
+      setTxSubTab('new');
+      setShowTxTypeDrawer(false);
+      setShowTxFormDrawer(true);
+    }
+  };
+
+  const handleLoadGuestDemoData = () => {
+    const todayISO = getTodayISO();
+    const displayDate = formatDisplayDate(todayISO);
+    const cur = workspace.currency;
+    const isSmallUnit = cur === '$' || cur === '€' || cur === '£';
+    const isSar = cur === 'SAR';
+
+    const salaryAmt = isSmallUnit ? 4200 : isSar ? 8000 : 45000;
+    const groceryAmt = isSmallUnit ? 320 : isSar ? 650 : 4200;
+    const commuteAmt = isSmallUnit ? 65 : isSar ? 120 : 850;
+    const savedAmt = isSmallUnit ? 500 : isSar ? 1000 : 5000;
+    const budgetLimit = isSmallUnit ? 1500 : isSar ? 3000 : 18000;
+    const savingTarget = isSmallUnit ? 1000 : isSar ? 2000 : 10000;
+
+    const mainWallet = workspace.wallets.includes('Bank')
+      ? 'Bank'
+      : workspace.wallets[0] || 'Cash';
+    const savingAcc = workspace.savingsList[0] || 'Emergency Fund';
+    const expCat1 = workspace.expenseCategories[0] || 'Family Maintenance';
+    const expCat2 = workspace.expenseCategories[2] || workspace.expenseCategories[1] || 'Personal';
+    const salaryCat =
+      workspace.incomeCategories.find((c) => c.toLowerCase() === 'salary') ||
+      workspace.incomeCategories[0] ||
+      'Salary';
+
+    const demoTxs: Transaction[] = [
+      {
+        id: generateSafeId('demo_inc'),
+        title: t.auth.quickSetup.demoSalaryTitle,
+        amount: salaryAmt,
+        type: 'income',
+        category: salaryCat,
+        wallet: mainWallet,
+        rawDate: todayISO,
+        date: displayDate,
+        resolved: false,
+      },
+      {
+        id: generateSafeId('demo_sav'),
+        title: `${mainWallet} → ${savingAcc}`,
+        amount: savedAmt,
+        type: 'transfer',
+        fromWallet: mainWallet,
+        toWallet: savingAcc,
+        rawDate: todayISO,
+        date: displayDate,
+        resolved: false,
+      },
+      {
+        id: generateSafeId('demo_exp1'),
+        title: t.auth.quickSetup.demoGroceriesTitle,
+        amount: groceryAmt,
+        type: 'expense',
+        category: expCat1,
+        wallet: mainWallet,
+        rawDate: todayISO,
+        date: displayDate,
+        resolved: false,
+      },
+      {
+        id: generateSafeId('demo_exp2'),
+        title: t.auth.quickSetup.demoTransportTitle,
+        amount: commuteAmt,
+        type: 'expense',
+        category: expCat2,
+        wallet: mainWallet,
+        rawDate: todayISO,
+        date: displayDate,
+        resolved: false,
+      },
+    ];
+
+    setTransactions(demoTxs);
+    setBudgetGoals([
+      {
+        id: generateSafeId('demo_budget'),
+        category: expCat1,
+        monthlyLimit: budgetLimit,
+      },
+    ]);
+    setSavingGoals([
+      {
+        id: generateSafeId('demo_goal'),
+        title: t.auth.quickSetup.demoGoalTitle,
+        account: savingAcc,
+        periodType: 'monthly',
+        targetAmount: savingTarget,
+      },
+    ]);
+
+    markQuickSetupDone('guest');
+    markTutorialSeenForAccount('guest');
+    setShowQuickSetup(false);
+    notify('success', t.auth.quickSetup.toastDemoLoaded);
   };
 
   const handleGoogleLogout = () => {
@@ -3741,10 +4206,12 @@ function OrthoGroApp() {
       return;
     }
 
+    const isDebtEntry = tx.type === 'lend' || tx.type === 'borrow';
     const trimmedTitle = (tx.title || '').trim();
     const trimmedNote = (tx.note || '').trim();
     const hasCustomTitle = !isAutoGeneratedTitle(tx, t.common);
     const moveCustomTitleToNote =
+      !isDebtEntry &&
       hasCustomTitle &&
       (!trimmedNote || trimmedNote.toLowerCase() === trimmedTitle.toLowerCase());
 
@@ -3752,7 +4219,13 @@ function OrthoGroApp() {
     setEntries([
       {
         id: tx.id,
-        title: hasCustomTitle && !moveCustomTitleToNote ? trimmedTitle : '',
+        title: isDebtEntry
+          ? hasCustomTitle
+            ? trimmedTitle
+            : ''
+          : hasCustomTitle && !moveCustomTitleToNote
+          ? trimmedTitle
+          : '',
         amount: String(tx.amount),
         type: tx.type,
         category: tx.category || workspace.expenseCategories[0] || 'Personal',
@@ -3763,7 +4236,13 @@ function OrthoGroApp() {
         useCharge: Boolean(tx.charge),
         charge: tx.charge ? String(tx.charge) : '',
         date: tx.rawDate || getTodayISO(),
-        note: moveCustomTitleToNote ? trimmedTitle : trimmedNote,
+        note: isDebtEntry
+          ? trimmedNote && trimmedNote.toLowerCase() !== trimmedTitle.toLowerCase()
+            ? trimmedNote
+            : ''
+          : moveCustomTitleToNote
+          ? trimmedTitle
+          : trimmedNote,
       },
     ]);
     setTxSubTab('new');
@@ -3781,49 +4260,86 @@ function OrthoGroApp() {
       return;
     }
     const payAmt = parseFloat(partialAmount);
-    const currentDue =
-      resolvingTx.remainingBalance !== undefined
-        ? resolvingTx.remainingBalance
-        : resolvingTx.amount;
+    const fifoRecords = getPersonOpenDebtsFIFO(transactions, resolvingTx);
+    const targetRecords = fifoRecords.length > 0 ? fifoRecords : [resolvingTx];
+    const currentDue = Number(
+      targetRecords.reduce((sum, rec) => sum + getTxRemainingDue(rec), 0).toPrecision(12)
+    );
 
-    if (!Number.isFinite(payAmt) || payAmt <= 0 || payAmt > currentDue) {
+    if (!Number.isFinite(payAmt) || payAmt <= 0 || payAmt > currentDue + 1e-6) {
       notify('error', t.toasts.invalidPaymentAmount);
       return;
     }
 
-    const newDue = Number((currentDue - payAmt).toPrecision(12));
-    const isFullyPaid = newDue <= 0;
+    const effectivePayAmt = Number(Math.min(payAmt, currentDue).toPrecision(12));
+    const isFullyPaid = Number((currentDue - effectivePayAmt).toPrecision(12)) <= 0;
     const isLendPay = resolvingTx.type === 'lend';
-    const paymentId = generateSafeId('pay');
     const formattedDate = formatDisplayDate(partialDate, currentLanguage);
-    const payTitle = `${isLendPay ? t.toasts.receivedFrom : t.toasts.paidTo} ${resolvingTx.title}`.slice(
-      0,
-      200
-    );
+
+    // Allocate payment FIFO across all open entries for this person + type
+    const allocations: Array<{
+      record: Transaction;
+      paymentId: string;
+      allocAmt: number;
+      newDue: number;
+      recResolved: boolean;
+      payTitle: string;
+    }> = [];
+
+    let remainingToAllocate = effectivePayAmt;
+    for (const rec of targetRecords) {
+      if (remainingToAllocate <= 0) break;
+      const recDue = getTxRemainingDue(rec);
+      if (recDue <= 0) continue;
+      const allocAmt = Number(Math.min(remainingToAllocate, recDue).toPrecision(12));
+      const newDue = Number(Math.max(0, recDue - allocAmt).toPrecision(12));
+      const recResolved = newDue <= 0;
+      const payTitle = `${isLendPay ? t.toasts.receivedFrom : t.toasts.paidTo} ${
+        rec.title || resolvingTx.title
+      }`.slice(0, 200);
+
+      allocations.push({
+        record: rec,
+        paymentId: generateSafeId('pay'),
+        allocAmt,
+        newDue,
+        recResolved,
+        payTitle,
+      });
+
+      remainingToAllocate = Number(Math.max(0, remainingToAllocate - allocAmt).toPrecision(12));
+    }
+
+    if (allocations.length === 0) {
+      notify('error', t.toasts.invalidPaymentAmount);
+      return;
+    }
 
     if (currentUser && activeOwnerId) {
       const uid = activeOwnerId;
       const batch = writeBatch(db);
-      batch.set(doc(db, 'users', uid, 'transactions', paymentId), {
-        ownerId: uid,
-        title: payTitle,
-        amount: payAmt,
-        type: 'partial_payment',
-        category: 'General',
-        wallet: resolveWallet,
-        parentId: resolvingTx.id,
-        parentTitle: resolvingTx.title.slice(0, 200),
-        isLendPay,
-        date: formattedDate,
-        rawDate: partialDate,
-        resolved: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'users', uid, 'transactions', resolvingTx.id), {
-        remainingBalance: Math.max(0, newDue),
-        resolved: isFullyPaid,
-        updatedAt: serverTimestamp(),
+      allocations.forEach(({ record, paymentId, allocAmt, newDue, recResolved, payTitle }) => {
+        batch.set(doc(db, 'users', uid, 'transactions', paymentId), {
+          ownerId: uid,
+          title: payTitle,
+          amount: allocAmt,
+          type: 'partial_payment',
+          category: 'General',
+          wallet: resolveWallet,
+          parentId: record.id,
+          parentTitle: (record.title || resolvingTx.title || '').slice(0, 200),
+          isLendPay,
+          date: formattedDate,
+          rawDate: partialDate,
+          resolved: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'users', uid, 'transactions', record.id), {
+          remainingBalance: newDue,
+          resolved: recResolved,
+          updatedAt: serverTimestamp(),
+        });
       });
 
       try {
@@ -3832,36 +4348,46 @@ function OrthoGroApp() {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/transactions`);
       }
     } else {
-      const paymentTx: Transaction = {
-        id: paymentId,
-        title: payTitle,
-        amount: payAmt,
-        type: 'partial_payment',
-        category: 'General',
-        wallet: resolveWallet,
-        parentId: resolvingTx.id,
-        parentTitle: resolvingTx.title,
-        isLendPay,
-        date: formattedDate,
-        rawDate: partialDate,
-        resolved: true,
-      };
+      const newPaymentTxs: Transaction[] = allocations.map(
+        ({ record, paymentId, allocAmt, payTitle }) => ({
+          id: paymentId,
+          title: payTitle,
+          amount: allocAmt,
+          type: 'partial_payment',
+          category: 'General',
+          wallet: resolveWallet,
+          parentId: record.id,
+          parentTitle: record.title || resolvingTx.title,
+          isLendPay,
+          date: formattedDate,
+          rawDate: partialDate,
+          resolved: true,
+        })
+      );
+      const updatedById = new Map(
+        allocations.map(({ record, newDue, recResolved }) => [
+          record.id,
+          { remainingBalance: newDue, resolved: recResolved },
+        ])
+      );
       setTransactions((prev) => [
-        paymentTx,
-        ...prev.map((t) =>
-          t.id === resolvingTx.id
-            ? { ...t, remainingBalance: Math.max(0, newDue), resolved: isFullyPaid }
-            : t
-        ),
+        ...newPaymentTxs,
+        ...prev.map((tx) => {
+          const patch = updatedById.get(tx.id);
+          return patch ? { ...tx, ...patch } : tx;
+        }),
       ]);
     }
 
+    const totalOriginalSettled = Number(
+      targetRecords.reduce((sum, rec) => sum + rec.amount, 0).toPrecision(12)
+    );
     const settledBorrow =
       isFullyPaid && !isLendPay
         ? {
             id: resolvingTx.id,
             title: resolvingTx.title,
-            amount: resolvingTx.amount,
+            amount: totalOriginalSettled,
           }
         : null;
 
@@ -6552,9 +7078,7 @@ function OrthoGroApp() {
                 }
                 setResolvingTx(tx);
                 setResolveWallet(allAccountOptions[0] || 'Cash');
-                setPartialAmount(
-                  String(tx.remainingBalance !== undefined ? tx.remainingBalance : tx.amount)
-                );
+                setPartialAmount(String(getPersonRemainingDue(transactions, tx)));
                 setPartialDate(getTodayISO());
               }}
               onInspectDebt={(tx) => setHistoryModalItem(tx)}
@@ -7045,6 +7569,7 @@ function OrthoGroApp() {
         item={historyModalItem}
         allTransactions={transactions}
         currency={workspace.currency}
+        isReadOnly={isReadOnlyPartner}
         onStartPayment={(tx) => {
           if (isReadOnlyPartner) {
             notify('info', t.sharing.readOnlyToast);
@@ -7052,16 +7577,19 @@ function OrthoGroApp() {
           }
           setResolvingTx(tx);
           setResolveWallet(allAccountOptions[0] || 'Cash');
-          setPartialAmount(
-            String(tx.remainingBalance !== undefined ? tx.remainingBalance : tx.amount)
-          );
+          setPartialAmount(String(getPersonRemainingDue(transactions, tx)));
           setPartialDate(getTodayISO());
+        }}
+        onEditEntry={handleEditTx}
+        onDeleteEntry={(id) => {
+          void handleDeleteTx(id);
         }}
         onClose={() => setHistoryModalItem(null)}
       />
 
       <ResolveDebtModal
         resolvingTx={resolvingTx}
+        allTransactions={transactions}
         partialDate={partialDate}
         setPartialDate={setPartialDate}
         partialAmount={partialAmount}
@@ -7334,6 +7862,40 @@ function OrthoGroApp() {
         </Suspense>
       )}
 
+      {showQuickSetup && (
+        <OnboardingQuickSetup
+          open={showQuickSetup}
+          isGuest={isGuest && !currentUser}
+          userNameHint={currentUser?.displayName || lastUserHint?.name || null}
+          currency={workspace.currency}
+          wallets={workspace.wallets}
+          savingsList={workspace.savingsList}
+          allAccountOptions={allAccountOptions}
+          expenseCategories={workspace.expenseCategories}
+          incomeCategories={workspace.incomeCategories}
+          expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
+          categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
+          onAddListItem={handleAddListItem}
+          onAddSubCategory={handleAddSubCategory}
+          onSaveSetup={handleSaveQuickSetup}
+          onFinish={handleFinishQuickSetup}
+          onLoadDemoData={isGuest && !currentUser ? handleLoadGuestDemoData : undefined}
+          onSkip={handleSkipQuickSetup}
+        />
+      )}
+
+      {showPostSetupLoginModal && !currentUser && (
+        <Suspense fallback={null}>
+          <PostSetupLoginModal
+            open={showPostSetupLoginModal}
+            userNameHint={lastUserHint?.name || null}
+            isSigningIn={isSigningIn}
+            onGoogleLogin={() => handleGoogleLogin(false)}
+            onDismiss={handleDismissPostSetupLogin}
+          />
+        </Suspense>
+      )}
+
       {showVideoTutorialModal && (
         <Suspense fallback={null}>
           <VideoTutorialModal
@@ -7530,6 +8092,7 @@ function OrthoGroApp() {
             incomeCategories={workspace.incomeCategories}
             expenseSubCategories={normalizeExpenseSubCategories(workspace.expenseSubCategories)}
             categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
+            transactions={transactions}
             currency={workspace.currency}
             activeSubTab={txSubTab}
             onSubTabChange={setTxSubTab}
@@ -7584,6 +8147,8 @@ function OrthoGroApp() {
               !showNotificationsModal &&
               !showAppLockModal &&
               !showShareAppModal &&
+              !showQuickSetup &&
+              !showPostSetupLoginModal &&
               !showVideoTutorialModal &&
               !showTxTypeDrawer &&
               !showTxFormDrawer &&
