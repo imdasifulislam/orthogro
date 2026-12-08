@@ -92,9 +92,7 @@ const MilestoneModal = lazy(() =>
 const NotificationsModal = lazy(() =>
   import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal }))
 );
-const SettingsPanel = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
-);
+import { SettingsView as SettingsPanel } from './components/SettingsView';
 const ShareAppModal = lazy(() =>
   import('./components/ShareAppModal').then((m) => ({ default: m.ShareAppModal }))
 );
@@ -125,6 +123,7 @@ import {
 } from './utils/appPin';
 import {
   auth,
+  commitOfflineSafe,
   db,
   googleProvider,
   handleFirestoreError,
@@ -856,6 +855,7 @@ function OrthoGroApp() {
   const [postSetupTimerElapsed, setPostSetupTimerElapsed] = useState(false);
   const pendingQuickSetupRef = useRef(false);
   const quickSetupSubmittingRef = useRef(false);
+  const txSubmittingRef = useRef(false);
   const quickSetupSavedInSessionRef = useRef(false);
   const [showTxTypeDrawer, setShowTxTypeDrawer] = useState(false);
   const [showTxFormDrawer, setShowTxFormDrawer] = useState(false);
@@ -1062,6 +1062,13 @@ function OrthoGroApp() {
       return false;
     }
   });
+  const [showPriorityNudgeCard, setShowPriorityNudgeCard] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('orthogro_show_priority_nudge_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [memoNavigationRequest, setMemoNavigationRequest] = useState<{
     tab: 'memo' | 'notepad';
     scrollToSaved?: boolean;
@@ -1119,7 +1126,7 @@ function OrthoGroApp() {
     txCount: number;
     triggeredByDelete?: boolean;
   } | null>(null);
-  const [mergeMode, setMergeMode] = useState<'merge' | 'as_sub'>('merge');
+  const [mergeMode, setMergeMode] = useState<'merge' | 'as_sub' | 'as_cat'>('merge');
   const [mergeIntoCategory, setMergeIntoCategory] = useState('');
   const [mergeIntoSubCategory, setMergeIntoSubCategory] = useState('');
   const [addingAccountType, setAddingAccountType] = useState<'wallet' | 'savings' | null>(null);
@@ -3044,10 +3051,13 @@ function OrthoGroApp() {
     if (currentUser && activeOwnerId) {
       const path = `users/${activeOwnerId}`;
       try {
-        await updateDoc(doc(db, 'users', activeOwnerId), {
-          ...patch,
-          updatedAt: serverTimestamp(),
-        });
+        await commitOfflineSafe(
+          updateDoc(doc(db, 'users', activeOwnerId), {
+            ...patch,
+            updatedAt: serverTimestamp(),
+          }),
+          'updateWorkspace'
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
@@ -3328,7 +3338,7 @@ function OrthoGroApp() {
           });
 
           try {
-            await batch.commit();
+            await commitOfflineSafe(batch.commit(), 'quickSetup');
           } catch (err) {
             handleFirestoreError(err, OperationType.WRITE, `users/${uid}/quickSetup`);
           }
@@ -4001,7 +4011,7 @@ function OrthoGroApp() {
       });
 
       try {
-        await batch.commit();
+        await commitOfflineSafe(batch.commit(), 'saveTransactions');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/transactions`);
       }
@@ -4017,11 +4027,14 @@ function OrthoGroApp() {
         if (recurringBills.some((rb) => rb.id === linkedRecurringId)) {
           const uid = activeOwnerId;
           try {
-            await updateDoc(doc(db, 'users', uid, 'recurringBills', linkedRecurringId), {
-              lastPaidMonth: paidMonth,
-              lastPaidDate: paidDate,
-              updatedAt: serverTimestamp(),
-            });
+            await commitOfflineSafe(
+              updateDoc(doc(db, 'users', uid, 'recurringBills', linkedRecurringId), {
+                lastPaidMonth: paidMonth,
+                lastPaidDate: paidDate,
+                updatedAt: serverTimestamp(),
+              }),
+              'updateLinkedRecurringBill'
+            );
           } catch (err) {
             handleFirestoreError(
               err,
@@ -4127,7 +4140,13 @@ function OrthoGroApp() {
 
   const handleSubmitTransactions = async (e: React.FormEvent) => {
     e.preventDefault();
-    await saveTransactionDrafts(entries, true);
+    if (txSubmittingRef.current) return;
+    txSubmittingRef.current = true;
+    try {
+      await saveTransactionDrafts(entries, true);
+    } finally {
+      txSubmittingRef.current = false;
+    }
   };
 
   const handleDeleteTx = async (id: string) => {
@@ -4166,7 +4185,7 @@ function OrthoGroApp() {
       }
 
       try {
-        await batch.commit();
+        await commitOfflineSafe(batch.commit(), 'deleteTransaction');
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `users/${uid}/transactions/${id}`);
       }
@@ -4343,7 +4362,7 @@ function OrthoGroApp() {
       });
 
       try {
-        await batch.commit();
+        await commitOfflineSafe(batch.commit(), 'resolveDebt');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/transactions`);
       }
@@ -4434,19 +4453,22 @@ function OrthoGroApp() {
     if (currentUser && activeOwnerId) {
       const uid = activeOwnerId;
       try {
-        await setDoc(doc(db, 'users', uid, 'transactions', id), {
-          ownerId: uid,
-          title,
-          amount: diff,
-          type: 'correction',
-          category: 'General',
-          wallet: walletToCorrect,
-          date,
-          rawDate,
-          resolved: true,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await commitOfflineSafe(
+          setDoc(doc(db, 'users', uid, 'transactions', id), {
+            ownerId: uid,
+            title,
+            amount: diff,
+            type: 'correction',
+            category: 'General',
+            wallet: walletToCorrect,
+            date,
+            rawDate,
+            resolved: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+          'balanceCorrection'
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${uid}/transactions/${id}`);
       }
@@ -4562,19 +4584,22 @@ function OrthoGroApp() {
       if (currentUser && activeOwnerId) {
         const uid = activeOwnerId;
         try {
-          await setDoc(doc(db, 'users', uid, 'transactions', id), {
-            ownerId: uid,
-            title,
-            amount: openingBalance,
-            type: 'correction',
-            category: 'General',
-            wallet: clean,
-            date,
-            rawDate,
-            resolved: true,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          await commitOfflineSafe(
+            setDoc(doc(db, 'users', uid, 'transactions', id), {
+              ownerId: uid,
+              title,
+              amount: openingBalance,
+              type: 'correction',
+              category: 'General',
+              wallet: clean,
+              date,
+              rawDate,
+              resolved: true,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }),
+            'addAccountOpeningBalance'
+          );
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, `users/${uid}/transactions/${id}`);
         }
@@ -4900,7 +4925,7 @@ function OrthoGroApp() {
           }
         });
         try {
-          await batch.commit();
+          await commitOfflineSafe(batch.commit(), 'renameSubCategory');
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
         }
@@ -5029,7 +5054,7 @@ function OrthoGroApp() {
           for (let i = 0; i < ops.length; i += 400) {
             const batch = writeBatch(db);
             ops.slice(i, i + 400).forEach((applyOp) => applyOp(batch));
-            await batch.commit();
+            await commitOfflineSafe(batch.commit(), 'renameAccount');
           }
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
@@ -5147,7 +5172,7 @@ function OrthoGroApp() {
           }
         });
         try {
-          await batch.commit();
+          await commitOfflineSafe(batch.commit(), 'renameCategory');
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
         }
@@ -5235,7 +5260,7 @@ function OrthoGroApp() {
         }
       });
       try {
-        await batch.commit();
+        await commitOfflineSafe(batch.commit(), 'transferAndDeleteAccount');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
       }
@@ -5318,17 +5343,13 @@ function OrthoGroApp() {
     const canSaveAsSub =
       (isExp && baseList.some((c) => c !== sourceCat)) ||
       (isSub && baseList.some((c) => c !== parentCat));
-    const effectiveMode: 'merge' | 'as_sub' = !isInc && canSaveAsSub ? mergeMode : 'merge';
-
-    const selectableCategories = baseList.filter((cat) => {
-      if (isExp || isInc) return cat !== sourceCat;
-      if (isSub && effectiveMode === 'as_sub') return cat !== parentCat;
-      return true;
-    });
-    const targetCat = selectableCategories.includes(mergeIntoCategory)
-      ? mergeIntoCategory
-      : selectableCategories[0] || '';
-    if (!targetCat) return;
+    const canSaveAsCat = isSub;
+    const effectiveMode: 'merge' | 'as_sub' | 'as_cat' =
+      mergeMode === 'as_cat' && canSaveAsCat
+        ? 'as_cat'
+        : mergeMode === 'as_sub' && !isInc && canSaveAsSub
+        ? 'as_sub'
+        : 'merge';
 
     const nextStyles = { ...normalizeCategoryStyles(workspace.categoryStyles) };
     const nextSubsMap = { ...normalizeExpenseSubCategories(workspace.expenseSubCategories) };
@@ -5339,6 +5360,170 @@ function OrthoGroApp() {
       setMergeIntoCategory('');
       setMergeIntoSubCategory('');
     };
+
+    // Case 0: Sub-category -> Save as Top-level Category
+    if (isSub && effectiveMode === 'as_cat') {
+      if (!parentCat) return;
+      const sourceSub = sourceCat;
+      const existingTopCat = workspace.expenseCategories.find(
+        (c) => c.toLowerCase() === sourceSub.toLowerCase()
+      );
+      if (!existingTopCat && workspace.expenseCategories.length >= 50) {
+        notify('error', t.toasts.maxLimitReached);
+        return;
+      }
+
+      const finalCatName = existingTopCat || sourceSub;
+      const nextExpenseCategories = existingTopCat
+        ? [...workspace.expenseCategories]
+        : [...workspace.expenseCategories, finalCatName];
+
+      const srcSubKey = getCategoryStyleKey('sub', getSubCategoryTargetName(parentCat, sourceSub));
+      const dstCatKey = getCategoryStyleKey('exp', finalCatName);
+      if (!nextStyles[dstCatKey]) {
+        nextStyles[dstCatKey] =
+          nextStyles[srcSubKey] ||
+          getCategoryStyle(
+            workspace.categoryStyles,
+            'sub',
+            getSubCategoryTargetName(parentCat, sourceSub)
+          );
+      }
+      delete nextStyles[srcSubKey];
+
+      const remainingParentSubs = (nextSubsMap[parentCat] || []).filter((s) => s !== sourceSub);
+      if (remainingParentSubs.length > 0) {
+        nextSubsMap[parentCat] = remainingParentSubs;
+      } else {
+        delete nextSubsMap[parentCat];
+      }
+
+      const wsPatch = {
+        expenseCategories: nextExpenseCategories,
+        expenseSubCategories: nextSubsMap,
+        categoryStyles: nextStyles,
+      };
+
+      const matchingTxs = transactions.filter(
+        (tx) =>
+          tx.type === 'expense' &&
+          tx.category === parentCat &&
+          (tx.subCategory || '') === sourceSub
+      );
+      const matchingMemos = memos.filter(
+        (m) => m.category === parentCat && (m.subCategory || '') === sourceSub
+      );
+      const matchingBills = recurringBills.filter(
+        (rb) =>
+          rb.type === 'expense' &&
+          rb.category === parentCat &&
+          (rb.subCategory || '') === sourceSub
+      );
+
+      if (currentUser && activeOwnerId) {
+        const uid = activeOwnerId;
+        type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+        const ops: BatchOp[] = [
+          (batch) =>
+            batch.update(doc(db, 'users', uid), {
+              ...wsPatch,
+              updatedAt: serverTimestamp(),
+            }),
+        ];
+
+        matchingTxs.forEach((tx) => {
+          ops.push((batch) =>
+            batch.update(doc(db, 'users', uid, 'transactions', tx.id), {
+              category: finalCatName,
+              subCategory: deleteField(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        });
+
+        matchingMemos.forEach((memo) => {
+          ops.push((batch) =>
+            batch.update(doc(db, 'users', uid, 'memos', memo.id), {
+              category: finalCatName,
+              subCategory: deleteField(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        });
+
+        matchingBills.forEach((rb) => {
+          ops.push((batch) =>
+            batch.update(doc(db, 'users', uid, 'recurringBills', rb.id), {
+              category: finalCatName,
+              subCategory: deleteField(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        });
+
+        try {
+          for (let i = 0; i < ops.length; i += 400) {
+            const batch = writeBatch(db);
+            ops.slice(i, i + 400).forEach((applyOp) => applyOp(batch));
+            await commitOfflineSafe(batch.commit(), 'promoteSubCategory');
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+        }
+      } else {
+        await updateWorkspace(wsPatch);
+        if (matchingTxs.length > 0) {
+          setTransactions((prev) =>
+            prev.map((tx) =>
+              tx.type === 'expense' &&
+              tx.category === parentCat &&
+              (tx.subCategory || '') === sourceSub
+                ? { ...tx, category: finalCatName, subCategory: undefined }
+                : tx
+            )
+          );
+        }
+        if (matchingMemos.length > 0) {
+          setMemos((prev) =>
+            prev.map((m) =>
+              m.category === parentCat && (m.subCategory || '') === sourceSub
+                ? { ...m, category: finalCatName, subCategory: undefined }
+                : m
+            )
+          );
+        }
+        if (matchingBills.length > 0) {
+          setRecurringBills((prev) =>
+            prev.map((rb) =>
+              rb.type === 'expense' &&
+              rb.category === parentCat &&
+              (rb.subCategory || '') === sourceSub
+                ? { ...rb, category: finalCatName, subCategory: undefined }
+                : rb
+            )
+          );
+        }
+      }
+
+      resetMergeModal();
+      notify(
+        'success',
+        t.toasts.savedAsCatSuffix
+          ? `${t.toasts.savedAsCatPrefix} "${finalCatName}" ${t.toasts.savedAsCatSuffix}.`
+          : `${t.toasts.savedAsCatPrefix} "${finalCatName}"।`
+      );
+      return;
+    }
+
+    const selectableCategories = baseList.filter((cat) => {
+      if (isExp || isInc) return cat !== sourceCat;
+      if (isSub && effectiveMode === 'as_sub') return cat !== parentCat;
+      return true;
+    });
+    const targetCat = selectableCategories.includes(mergeIntoCategory)
+      ? mergeIntoCategory
+      : selectableCategories[0] || '';
+    if (!targetCat) return;
 
     // Case 1: Sub-category -> Merge into another category/sub-category OR Move/Save under another category
     if (isSub) {
@@ -5421,11 +5606,13 @@ function OrthoGroApp() {
             }),
         ];
 
+        const nextSubFieldValue = targetSub ? targetSub : deleteField();
+
         matchingTxs.forEach((tx) => {
           ops.push((batch) =>
             batch.update(doc(db, 'users', uid, 'transactions', tx.id), {
               category: targetCat,
-              subCategory: targetSub,
+              subCategory: nextSubFieldValue,
               updatedAt: serverTimestamp(),
             })
           );
@@ -5435,7 +5622,7 @@ function OrthoGroApp() {
           ops.push((batch) =>
             batch.update(doc(db, 'users', uid, 'memos', memo.id), {
               category: targetCat,
-              subCategory: targetSub,
+              subCategory: nextSubFieldValue,
               updatedAt: serverTimestamp(),
             })
           );
@@ -5445,7 +5632,7 @@ function OrthoGroApp() {
           ops.push((batch) =>
             batch.update(doc(db, 'users', uid, 'recurringBills', rb.id), {
               category: targetCat,
-              subCategory: targetSub,
+              subCategory: nextSubFieldValue,
               updatedAt: serverTimestamp(),
             })
           );
@@ -5455,7 +5642,7 @@ function OrthoGroApp() {
           for (let i = 0; i < ops.length; i += 400) {
             const batch = writeBatch(db);
             ops.slice(i, i + 400).forEach((applyOp) => applyOp(batch));
-            await batch.commit();
+            await commitOfflineSafe(batch.commit(), 'moveSubCategory');
           }
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
@@ -5641,7 +5828,7 @@ function OrthoGroApp() {
           for (let i = 0; i < ops.length; i += 400) {
             const batch = writeBatch(db);
             ops.slice(i, i + 400).forEach((applyOp) => applyOp(batch));
-            await batch.commit();
+            await commitOfflineSafe(batch.commit(), 'demoteCategoryToSub');
           }
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
@@ -5704,15 +5891,24 @@ function OrthoGroApp() {
       return;
     }
 
-    // Case 3: Expense or Income Category -> Merge into another Category
+    // Case 3: Expense or Income Category -> Merge into another Category (or Sub-category for Expense)
     const kind: CategoryKind = isExp ? 'exp' : 'inc';
     delete nextStyles[getCategoryStyleKey(kind, sourceCat)];
+
+    const rawTargetSub = isExp ? mergeIntoSubCategory.trim() : '';
+    const validTargetSubs = isExp ? nextSubsMap[targetCat] || [] : [];
+    const selectedTargetSub =
+      isExp && rawTargetSub && validTargetSubs.includes(rawTargetSub) ? rawTargetSub : '';
 
     const subCasingMap = new Map<string, string>();
     if (isExp) {
       const sourceSubs = nextSubsMap[sourceCat] || [];
-      const targetSubs = nextSubsMap[targetCat] || [];
-      if (sourceSubs.length > 0) {
+      if (selectedTargetSub) {
+        sourceSubs.forEach((sub) => {
+          delete nextStyles[getCategoryStyleKey('sub', getSubCategoryTargetName(sourceCat, sub))];
+        });
+      } else if (sourceSubs.length > 0) {
+        const targetSubs = nextSubsMap[targetCat] || [];
         const mergedSubs = [...targetSubs];
         sourceSubs.forEach((sub) => {
           const existing = mergedSubs.find((s) => s.toLowerCase() === sub.toLowerCase());
@@ -5757,6 +5953,7 @@ function OrthoGroApp() {
     const hasTargetGoal = isExp && budgetGoals.some((g) => g.category === targetCat);
 
     const resolveMergedSub = (existingSub?: string) => {
+      if (selectedTargetSub) return selectedTargetSub;
       const trimmed = (existingSub || '').trim();
       if (!trimmed) return undefined;
       return subCasingMap.get(trimmed) || trimmed;
@@ -5825,7 +6022,7 @@ function OrthoGroApp() {
         for (let i = 0; i < ops.length; i += 400) {
           const batch = writeBatch(db);
           ops.slice(i, i + 400).forEach((applyOp) => applyOp(batch));
-          await batch.commit();
+          await commitOfflineSafe(batch.commit(), 'mergeCategory');
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
@@ -5882,8 +6079,9 @@ function OrthoGroApp() {
       );
     }
 
+    const destLabel = selectedTargetSub ? `${targetCat} › ${selectedTargetSub}` : targetCat;
     resetMergeModal();
-    notify('success', `${t.toasts.mergedPrefix} "${sourceCat}" ${t.toasts.mergedIntoText} "${targetCat}".`);
+    notify('success', `${t.toasts.mergedPrefix} "${sourceCat}" ${t.toasts.mergedIntoText} "${destLabel}".`);
   };
 
   // Memos & Notes handlers
@@ -5897,21 +6095,43 @@ function OrthoGroApp() {
     }
     const id = editId || generateSafeId('memo');
     const cleanSubCategory = memoData.subCategory?.trim().slice(0, 100) || '';
+    const cleanCalcMode: 'items' | 'cash_count' =
+      memoData.calcMode === 'cash_count' ? 'cash_count' : 'items';
+    const cleanCashBefore =
+      cleanCalcMode === 'cash_count' &&
+      typeof memoData.cashBefore === 'number' &&
+      Number.isFinite(memoData.cashBefore) &&
+      memoData.cashBefore >= 0
+        ? memoData.cashBefore
+        : undefined;
+    const cleanCashAfter =
+      cleanCalcMode === 'cash_count' &&
+      typeof memoData.cashAfter === 'number' &&
+      Number.isFinite(memoData.cashAfter) &&
+      memoData.cashAfter >= 0
+        ? memoData.cashAfter
+        : undefined;
     if (currentUser && activeOwnerId) {
       const uid = activeOwnerId;
       const ref = doc(db, 'users', uid, 'memos', id);
       try {
         if (editId) {
-          await updateDoc(ref, {
-            date: memoData.date,
-            category: memoData.category,
-            subCategory: cleanSubCategory ? cleanSubCategory : deleteField(),
-            wallet: memoData.wallet,
-            items: memoData.items.slice(0, 200),
-            total: memoData.total,
-            note: (memoData.note || '').slice(0, 500),
-            updatedAt: serverTimestamp(),
-          });
+          await commitOfflineSafe(
+            updateDoc(ref, {
+              date: memoData.date,
+              category: memoData.category,
+              subCategory: cleanSubCategory ? cleanSubCategory : deleteField(),
+              wallet: memoData.wallet,
+              items: memoData.items.slice(0, 200),
+              total: memoData.total,
+              calcMode: cleanCalcMode,
+              cashBefore: cleanCashBefore !== undefined ? cleanCashBefore : deleteField(),
+              cashAfter: cleanCashAfter !== undefined ? cleanCashAfter : deleteField(),
+              note: (memoData.note || '').slice(0, 500),
+              updatedAt: serverTimestamp(),
+            }),
+            'updateMemo'
+          );
         } else {
           const payload: Record<string, unknown> = {
             ownerId: uid,
@@ -5920,12 +6140,15 @@ function OrthoGroApp() {
             wallet: memoData.wallet,
             items: memoData.items.slice(0, 200),
             total: memoData.total,
+            calcMode: cleanCalcMode,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           };
           if (cleanSubCategory) payload.subCategory = cleanSubCategory;
           if (memoData.note) payload.note = memoData.note.slice(0, 500);
-          await setDoc(ref, payload);
+          if (cleanCashBefore !== undefined) payload.cashBefore = cleanCashBefore;
+          if (cleanCashAfter !== undefined) payload.cashAfter = cleanCashAfter;
+          await commitOfflineSafe(setDoc(ref, payload), 'createMemo');
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/memos/${id}`);
@@ -5934,6 +6157,9 @@ function OrthoGroApp() {
       const normalizedMemoData = {
         ...memoData,
         subCategory: cleanSubCategory || undefined,
+        calcMode: cleanCalcMode,
+        cashBefore: cleanCashBefore,
+        cashAfter: cleanCashAfter,
       };
       if (editId) {
         setMemos((prev) =>
@@ -5960,7 +6186,7 @@ function OrthoGroApp() {
         if (currentUser && activeOwnerId) {
           const uid = activeOwnerId;
           try {
-            await deleteDoc(doc(db, 'users', uid, 'memos', id));
+            await commitOfflineSafe(deleteDoc(doc(db, 'users', uid, 'memos', id)), 'deleteMemo');
           } catch (err) {
             handleFirestoreError(err, OperationType.DELETE, `users/${uid}/memos/${id}`);
           }
@@ -6007,7 +6233,10 @@ function OrthoGroApp() {
           updatedAt: serverTimestamp(),
         };
         if (cleanSubCategory) txPayload.subCategory = cleanSubCategory;
-        await setDoc(doc(db, 'users', uid, 'transactions', id), txPayload);
+        await commitOfflineSafe(
+          setDoc(doc(db, 'users', uid, 'transactions', id), txPayload),
+          'addMemoAsExpense'
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${uid}/transactions/${id}`);
       }
@@ -6046,21 +6275,27 @@ function OrthoGroApp() {
       const ref = doc(db, 'users', uid, 'notes', id);
       try {
         if (editId) {
-          await updateDoc(ref, {
-            title: noteData.title.slice(0, 200),
-            content: noteData.content.slice(0, 20000),
-            date: noteData.date,
-            updatedAt: serverTimestamp(),
-          });
+          await commitOfflineSafe(
+            updateDoc(ref, {
+              title: noteData.title.slice(0, 200),
+              content: noteData.content.slice(0, 20000),
+              date: noteData.date,
+              updatedAt: serverTimestamp(),
+            }),
+            'updateNote'
+          );
         } else {
-          await setDoc(ref, {
-            ownerId: uid,
-            title: noteData.title.slice(0, 200),
-            content: noteData.content.slice(0, 20000),
-            date: noteData.date,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          await commitOfflineSafe(
+            setDoc(ref, {
+              ownerId: uid,
+              title: noteData.title.slice(0, 200),
+              content: noteData.content.slice(0, 20000),
+              date: noteData.date,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }),
+            'createNote'
+          );
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/notes/${id}`);
@@ -6089,7 +6324,7 @@ function OrthoGroApp() {
         if (currentUser && activeOwnerId) {
           const uid = activeOwnerId;
           try {
-            await deleteDoc(doc(db, 'users', uid, 'notes', id));
+            await commitOfflineSafe(deleteDoc(doc(db, 'users', uid, 'notes', id)), 'deleteNote');
           } catch (err) {
             handleFirestoreError(err, OperationType.DELETE, `users/${uid}/notes/${id}`);
           }
@@ -6126,19 +6361,25 @@ function OrthoGroApp() {
       const ref = doc(db, 'users', uid, 'budgets', id);
       try {
         if (targetId) {
-          await updateDoc(ref, {
-            category: cleanCategory,
-            monthlyLimit,
-            updatedAt: serverTimestamp(),
-          });
+          await commitOfflineSafe(
+            updateDoc(ref, {
+              category: cleanCategory,
+              monthlyLimit,
+              updatedAt: serverTimestamp(),
+            }),
+            'updateBudgetGoal'
+          );
         } else {
-          await setDoc(ref, {
-            ownerId: uid,
-            category: cleanCategory,
-            monthlyLimit,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          await commitOfflineSafe(
+            setDoc(ref, {
+              ownerId: uid,
+              category: cleanCategory,
+              monthlyLimit,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }),
+            'createBudgetGoal'
+          );
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/budgets/${id}`);
@@ -6180,7 +6421,7 @@ function OrthoGroApp() {
     if (currentUser && activeOwnerId) {
       const uid = activeOwnerId;
       try {
-        await deleteDoc(doc(db, 'users', uid, 'budgets', id));
+        await commitOfflineSafe(deleteDoc(doc(db, 'users', uid, 'budgets', id)), 'deleteBudgetGoal');
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `users/${uid}/budgets/${id}`);
         return;
@@ -6239,7 +6480,7 @@ function OrthoGroApp() {
             endDate: endDate || deleteField(),
             updatedAt: serverTimestamp(),
           };
-          await updateDoc(ref, updateData);
+          await commitOfflineSafe(updateDoc(ref, updateData), 'updateSavingGoal');
         } else {
           const docData: Record<string, unknown> = {
             ownerId: uid,
@@ -6252,7 +6493,7 @@ function OrthoGroApp() {
           if (cleanAccount) docData.account = cleanAccount;
           if (startDate) docData.startDate = startDate;
           if (endDate) docData.endDate = endDate;
-          await setDoc(ref, docData);
+          await commitOfflineSafe(setDoc(ref, docData), 'createSavingGoal');
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/savingGoals/${id}`);
@@ -6314,7 +6555,10 @@ function OrthoGroApp() {
     if (currentUser && activeOwnerId) {
       const uid = activeOwnerId;
       try {
-        await deleteDoc(doc(db, 'users', uid, 'savingGoals', id));
+        await commitOfflineSafe(
+          deleteDoc(doc(db, 'users', uid, 'savingGoals', id)),
+          'deleteSavingGoal'
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `users/${uid}/savingGoals/${id}`);
         return;
@@ -6362,16 +6606,19 @@ function OrthoGroApp() {
       const ref = doc(db, 'users', uid, 'recurringBills', id);
       try {
         if (editId) {
-          await updateDoc(ref, {
-            title: cleanTitle,
-            type: payload.type,
-            amount: payload.amount,
-            category: cleanCategory,
-            subCategory: cleanSubCategory || deleteField(),
-            wallet: cleanWallet,
-            dueDay: cleanDueDay,
-            updatedAt: serverTimestamp(),
-          });
+          await commitOfflineSafe(
+            updateDoc(ref, {
+              title: cleanTitle,
+              type: payload.type,
+              amount: payload.amount,
+              category: cleanCategory,
+              subCategory: cleanSubCategory || deleteField(),
+              wallet: cleanWallet,
+              dueDay: cleanDueDay,
+              updatedAt: serverTimestamp(),
+            }),
+            'updateRecurringBill'
+          );
         } else {
           const docData: Record<string, unknown> = {
             ownerId: uid,
@@ -6385,7 +6632,7 @@ function OrthoGroApp() {
             updatedAt: serverTimestamp(),
           };
           if (cleanSubCategory) docData.subCategory = cleanSubCategory;
-          await setDoc(ref, docData);
+          await commitOfflineSafe(setDoc(ref, docData), 'createRecurringBill');
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/recurringBills/${id}`);
@@ -6448,7 +6695,10 @@ function OrthoGroApp() {
     if (currentUser && activeOwnerId) {
       const uid = activeOwnerId;
       try {
-        await deleteDoc(doc(db, 'users', uid, 'recurringBills', id));
+        await commitOfflineSafe(
+          deleteDoc(doc(db, 'users', uid, 'recurringBills', id)),
+          'deleteRecurringBill'
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `users/${uid}/recurringBills/${id}`);
         return;
@@ -6495,7 +6745,7 @@ function OrthoGroApp() {
         updatedAt: serverTimestamp(),
       });
       try {
-        await batch.commit();
+        await commitOfflineSafe(batch.commit(), 'oneTapLogRecurringBill');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}/recurringBills/${bill.id}`);
         return;
@@ -6597,11 +6847,11 @@ function OrthoGroApp() {
         deleteBatch.delete(doc(db, 'users', uid, 'recurringBills', rb.id))
       );
       try {
-        await deleteBatch.commit();
+        await commitOfflineSafe(deleteBatch.commit(), 'resetAllDataDelete');
         const starterBatch = writeBatch(db);
         addStarterMemosToBatch(starterBatch, uid);
         addStarterNotesToBatch(starterBatch, uid);
-        await starterBatch.commit();
+        await commitOfflineSafe(starterBatch.commit(), 'resetAllDataStarter');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
       }
@@ -6797,7 +7047,7 @@ function OrthoGroApp() {
 
   return (
     <LanguageProvider lang={currentLanguage} setLanguage={(l) => void handleLanguageChange(l, true)}>
-      <div className="flex min-h-screen bg-[#F6F8F7] text-[#102A43] dark:bg-slate-950 dark:text-slate-100">
+      <div className="flex min-h-screen bg-[#F4FAF6] text-[#102A43] dark:bg-slate-950 dark:text-slate-100">
         <ToastContainer
           toasts={toasts}
           onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))}
@@ -6875,7 +7125,7 @@ function OrthoGroApp() {
         {/* Main Content Area */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Sticky Compact Header */}
-          <header className="sticky top-0 z-30 flex min-h-14 items-center justify-between border-b border-slate-200 bg-[#F6F8F7]/90 px-4 py-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/90 lg:px-8">
+          <header className="sticky top-0 z-30 flex min-h-14 items-center justify-between border-b border-emerald-900/10 bg-[#F4FAF6]/95 px-4 py-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/90 lg:px-8">
             <div className="flex items-center gap-3">
               <div className="inline-flex w-fit flex-col items-stretch lg:hidden">
                 <div className="text-[22px] font-extrabold leading-none tracking-tight text-[#0E6042] dark:text-emerald-200">
@@ -6947,11 +7197,11 @@ function OrthoGroApp() {
                 >
                   <Bell className="h-[18px] w-[18px]" />
                   {urgentNotificationCount > 0 ? (
-                    <span className="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-[#F6F8F7] dark:ring-slate-950">
+                    <span className="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-[#F4FAF6] dark:ring-slate-950">
                       {urgentNotificationCount}
                     </span>
                   ) : (
-                    <span className="absolute top-2 right-2 h-2.5 w-2.5 rounded-full bg-[#16845B] ring-2 ring-[#F6F8F7] dark:bg-emerald-400 dark:ring-slate-950" />
+                    <span className="absolute top-2 right-2 h-2.5 w-2.5 rounded-full bg-[#16845B] ring-2 ring-[#F4FAF6] dark:bg-emerald-400 dark:ring-slate-950" />
                   )}
                 </button>
               )}
@@ -7002,6 +7252,8 @@ function OrthoGroApp() {
           )}
           {activeTab === 'home' && (
             <HomeDashboard
+              userDisplayName={currentUser?.displayName || lastUserHint?.name || ''}
+              showPriorityNudgeCard={showPriorityNudgeCard}
               transactions={transactions}
               wallets={workspace.wallets}
               savingsList={workspace.savingsList}
@@ -7108,6 +7360,25 @@ function OrthoGroApp() {
                 setShowTxTypeDrawer(false);
                 setShowTxFormDrawer(true);
               }}
+              onStartAddingExpense={(category) => {
+                if (isReadOnlyPartner) {
+                  notify('info', t.sharing.readOnlyToast);
+                  return;
+                }
+                setPendingRecurringBillId(null);
+                setEntries([
+                  {
+                    ...defaultEntry,
+                    type: 'expense',
+                    category: category || workspace.expenseCategories[0] || 'Food',
+                    subCategory: '',
+                    title: '',
+                  },
+                ]);
+                setTxSubTab('new');
+                setShowTxTypeDrawer(false);
+                setShowTxFormDrawer(true);
+              }}
               onAddAccount={(type) => {
                 if (isReadOnlyPartner) {
                   notify('info', t.sharing.readOnlyToast);
@@ -7179,8 +7450,7 @@ function OrthoGroApp() {
           )}
 
           {activeTab === 'settings' && (
-            <Suspense fallback={<LazyTabFallback />}>
-              <SettingsPanel
+            <SettingsPanel
               settingsView={settingsView}
               setSettingsView={setSettingsView}
               currentUser={currentUser}
@@ -7268,7 +7538,6 @@ function OrthoGroApp() {
                 setShowVideoTutorialModal(true);
               }}
             />
-            </Suspense>
           )}
         </main>
       </div>
@@ -7292,28 +7561,38 @@ function OrthoGroApp() {
                   }
                   setShowTxTypeDrawer(true);
                 }}
-                className="flex h-full items-center justify-center"
+                className="flex h-full items-center justify-center overflow-visible"
               >
-                <span className="relative flex h-11 w-11 items-center justify-center">
+                <span className="relative -mt-5 flex h-[54px] w-[54px] items-center justify-center">
+                  {!isReadOnlyPartner && (
+                    <span
+                      aria-hidden="true"
+                      className="animate-fab-breathe pointer-events-none absolute -inset-1.5 rounded-full bg-emerald-400/35 blur-[8px] dark:bg-emerald-400/25"
+                    />
+                  )}
                   {showAddLaunchCue && !isReadOnlyPartner && (
                     <span
                       aria-hidden="true"
                       className="animate-neon-lifecycle pointer-events-none absolute inset-0"
                     >
-                      <span className="absolute -inset-[5px] overflow-hidden rounded-full opacity-75 blur-[5px]">
+                      <span className="absolute -inset-[6px] overflow-hidden rounded-full opacity-80 blur-[6px]">
                         <span className="neon-conic-border animate-neon-spin absolute inset-0 rounded-full" />
                       </span>
-                      <span className="absolute -inset-[2.5px] overflow-hidden rounded-full">
+                      <span className="absolute -inset-[3px] overflow-hidden rounded-full">
                         <span className="neon-conic-border animate-neon-spin absolute inset-0 rounded-full" />
                       </span>
                     </span>
                   )}
                   <span
-                    className={`relative z-10 flex h-11 w-11 items-center justify-center rounded-full bg-[#16845B] text-white shadow-md transition-transform active:scale-95 ${
-                      isReadOnlyPartner ? 'opacity-50' : ''
+                    className={`relative z-10 flex h-[54px] w-[54px] items-center justify-center rounded-full bg-gradient-to-br from-[#10B981] via-[#16845B] to-[#0F5132] text-white shadow-[0_8px_20px_-4px_rgba(22,132,91,0.55)] ring-4 ring-white transition-all duration-200 active:scale-92 dark:ring-slate-900 dark:shadow-[0_8px_22px_-4px_rgba(16,185,129,0.45)] ${
+                      isReadOnlyPartner ? 'opacity-50' : 'hover:brightness-105'
                     }`}
                   >
-                    <Plus className="h-5 w-5" />
+                    <Plus
+                      className={`h-6 w-6 stroke-[2.5] transition-transform duration-200 ${
+                        showTxTypeDrawer ? 'rotate-45' : ''
+                      }`}
+                    />
                   </span>
                 </span>
               </button>
@@ -7470,6 +7749,9 @@ function OrthoGroApp() {
         transactions={transactions}
         wallets={workspace.wallets}
         savingsList={workspace.savingsList}
+        expenseCategories={workspace.expenseCategories}
+        incomeCategories={workspace.incomeCategories}
+        expenseSubCategories={workspace.expenseSubCategories}
         walletBalances={walletBalances}
         categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
         currency={workspace.currency}
@@ -7727,6 +8009,7 @@ function OrthoGroApp() {
         open={showCustomizeModal}
         gridOrder={workspace.gridOrder}
         visibleGrids={workspace.visibleGrids}
+        showPriorityNudgeCard={showPriorityNudgeCard}
         showAssistantButton={showAssistantButton}
         onToggleGrid={(key) =>
           updateWorkspace({
@@ -7736,6 +8019,17 @@ function OrthoGroApp() {
             },
           })
         }
+        onTogglePriorityNudgeCard={() => {
+          setShowPriorityNudgeCard((prev) => {
+            const next = !prev;
+            try {
+              localStorage.setItem('orthogro_show_priority_nudge_v1', String(next));
+            } catch {
+              // ignore storage errors
+            }
+            return next;
+          });
+        }}
         onToggleAssistantButton={() => {
           setShowAssistantButton((prev) => {
             const next = !prev;

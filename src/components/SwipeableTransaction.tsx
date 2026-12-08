@@ -212,7 +212,7 @@ export const SwipeableTransaction: React.FC<SwipeableTransactionProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800">
+    <div className="relative overflow-hidden rounded-2xl border border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800">
       {/* Revealed action tray (slide style) */}
       <div
         className={`absolute inset-y-0 right-0 flex ${trayWidthClass} bg-slate-100 dark:bg-slate-800`}

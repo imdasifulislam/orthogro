@@ -15,6 +15,7 @@ import {
 import { useTranslation } from '../i18n';
 import type {
   BazarMemo,
+  BazarMemoCalcMode,
   BazarMemoItem,
   CategoryStyle,
   CurrencySymbol,
@@ -94,6 +95,9 @@ interface ExpenseDrawerTarget {
   category: string;
   subCategory: string;
   wallet: string;
+  calcMode?: BazarMemoCalcMode;
+  cashBefore?: number;
+  cashAfter?: number;
 }
 
 interface ShareSheetState {
@@ -128,9 +132,32 @@ function extractSaveableItems(rows: DraftMemoRow[]): BazarMemoItem[] {
     });
 }
 
-function serializeMemoSnapshot(note: string, items: BazarMemoItem[]): string {
+function parseCashInput(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parsed = parseFloat(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return parsed;
+}
+
+function computeCashSpent(cashBefore?: number, cashAfter?: number): number {
+  if (cashBefore === undefined) return 0;
+  const afterVal = cashAfter ?? 0;
+  return Math.max(0, Number((cashBefore - afterVal).toPrecision(12)));
+}
+
+function serializeMemoSnapshot(
+  note: string,
+  items: BazarMemoItem[],
+  calcMode: BazarMemoCalcMode = 'items',
+  cashBefore?: number,
+  cashAfter?: number
+): string {
   return JSON.stringify({
     note: note.trim(),
+    calcMode,
+    cashBefore: cashBefore ?? null,
+    cashAfter: cashAfter ?? null,
     items: items.map((it) => ({
       name: it.name.trim(),
       price: Number.isFinite(it.price) && it.price > 0 ? it.price : 0,
@@ -244,9 +271,12 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const [memoWallet, setMemoWallet] = useState(() => pickDefaultMemoWallet(allAccountOptions));
   const [memoNoteText, setMemoNoteText] = useState('');
   const [memoRows, setMemoRows] = useState<DraftMemoRow[]>([createEmptyRow()]);
+  const [isCashCountOpen, setIsCashCountOpen] = useState(false);
+  const [cashBeforeInput, setCashBeforeInput] = useState('');
+  const [cashAfterInput, setCashAfterInput] = useState('');
   const [editingMemoId, setEditingMemoId] = useState<string | null>(null);
 
-  const initialMemoSnapshotRef = useRef<string>(serializeMemoSnapshot('', []));
+  const initialMemoSnapshotRef = useRef<string>(serializeMemoSnapshot('', [], 'items'));
   const isSavingMemoRef = useRef(false);
   const [isSavingMemo, setIsSavingMemo] = useState(false);
 
@@ -293,6 +323,8 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     isReadOnly,
     memoNoteText,
     memoRows,
+    cashBeforeInput,
+    cashAfterInput,
     memoDate,
     memoCategory,
     memoSubCategory,
@@ -315,6 +347,8 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     isReadOnly,
     memoNoteText,
     memoRows,
+    cashBeforeInput,
+    cashAfterInput,
     memoDate,
     memoCategory,
     memoSubCategory,
@@ -338,11 +372,24 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
       const s = latestRef.current;
       if (s.isMemoEditorOpen && !s.isReadOnly && !isSavingMemoRef.current) {
         const valid = extractSaveableItems(s.memoRows);
-        const currentSnap = serializeMemoSnapshot(s.memoNoteText, valid);
-        if (valid.length > 0 && currentSnap !== initialMemoSnapshotRef.current) {
+        const beforeVal = parseCashInput(s.cashBeforeInput);
+        const afterVal = parseCashInput(s.cashAfterInput);
+        const hasCash = beforeVal !== undefined || afterVal !== undefined;
+        const effectiveMode: BazarMemoCalcMode = hasCash ? 'cash_count' : 'items';
+        const canSave = valid.length > 0 || hasCash;
+        const currentSnap = serializeMemoSnapshot(
+          s.memoNoteText,
+          valid,
+          effectiveMode,
+          beforeVal,
+          afterVal
+        );
+        if (canSave && currentSnap !== initialMemoSnapshotRef.current) {
           isSavingMemoRef.current = true;
           initialMemoSnapshotRef.current = currentSnap;
-          const total = valid.reduce((sum, it) => sum + it.price, 0);
+          const total = hasCash
+            ? computeCashSpent(beforeVal, afterVal)
+            : valid.reduce((sum, it) => sum + it.price, 0);
           void s.onSaveMemo(
             {
               date: s.memoDate,
@@ -351,6 +398,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
               wallet: s.memoWallet,
               items: valid,
               total,
+              calcMode: effectiveMode,
+              ...(beforeVal !== undefined ? { cashBefore: beforeVal } : {}),
+              ...(afterVal !== undefined ? { cashAfter: afterVal } : {}),
               note: s.memoNoteText.trim(),
             },
             s.editingMemoId || undefined
@@ -379,10 +429,13 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   // Close editor automatically if the currently-edited memo was deleted
   useEffect(() => {
     if (isMemoEditorOpen && editingMemoId && !memos.some((m) => m.id === editingMemoId)) {
-      initialMemoSnapshotRef.current = serializeMemoSnapshot('', []);
+      initialMemoSnapshotRef.current = serializeMemoSnapshot('', [], 'items');
       setIsMemoEditorOpen(false);
       setEditingMemoId(null);
       setMemoRows([createEmptyRow()]);
+      setIsCashCountOpen(false);
+      setCashBeforeInput('');
+      setCashAfterInput('');
       setMemoNoteText('');
     }
   }, [memos, isMemoEditorOpen, editingMemoId]);
@@ -443,17 +496,34 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     };
   }, [onNoteModalOpenChange]);
 
-  const memoTotal = memoRows.reduce((sum, r) => sum + (parseFloat(r.price) || 0), 0);
+  const parsedCashBefore = parseCashInput(cashBeforeInput);
+  const parsedCashAfter = parseCashInput(cashAfterInput);
+  const hasCashCount = parsedCashBefore !== undefined || parsedCashAfter !== undefined;
+  const effectiveCalcMode: BazarMemoCalcMode = hasCashCount ? 'cash_count' : 'items';
+  const isCashAfterHigher =
+    parsedCashBefore !== undefined &&
+    parsedCashAfter !== undefined &&
+    parsedCashAfter > parsedCashBefore;
+  const cashSpentTotal = computeCashSpent(parsedCashBefore, parsedCashAfter);
+  const itemsPriceTotal = memoRows.reduce((sum, r) => sum + (parseFloat(r.price) || 0), 0);
+  const memoTotal = hasCashCount ? cashSpentTotal : itemsPriceTotal;
+  const cashVsItemsDiff =
+    hasCashCount && itemsPriceTotal > 0
+      ? Number((cashSpentTotal - itemsPriceTotal).toPrecision(12))
+      : null;
 
   const resetMemoFields = () => {
     setMemoRows([createEmptyRow()]);
+    setIsCashCountOpen(false);
+    setCashBeforeInput('');
+    setCashAfterInput('');
     setMemoNoteText('');
     setMemoDate(getTodayISO());
     setMemoCategory(expenseCategories[0] || 'Others');
     setMemoSubCategory('');
     setMemoWallet(pickDefaultMemoWallet(allAccountOptions));
     setEditingMemoId(null);
-    initialMemoSnapshotRef.current = serializeMemoSnapshot('', []);
+    initialMemoSnapshotRef.current = serializeMemoSnapshot('', [], 'items');
   };
 
   const openNewMemoEditor = () => {
@@ -477,7 +547,20 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
         : pickDefaultMemoWallet(allAccountOptions)
     );
     setMemoNoteText(memo.note || '');
-    const loadedRows: DraftMemoRow[] = memo.items.map((it) => ({
+    const loadedBefore =
+      typeof memo.cashBefore === 'number' && Number.isFinite(memo.cashBefore)
+        ? memo.cashBefore
+        : undefined;
+    const loadedAfter =
+      typeof memo.cashAfter === 'number' && Number.isFinite(memo.cashAfter)
+        ? memo.cashAfter
+        : undefined;
+    const hasLoadedCash = loadedBefore !== undefined || loadedAfter !== undefined;
+    const mode: BazarMemoCalcMode = hasLoadedCash ? 'cash_count' : 'items';
+    setIsCashCountOpen(hasLoadedCash || memo.calcMode === 'cash_count');
+    setCashBeforeInput(loadedBefore !== undefined ? String(loadedBefore) : '');
+    setCashAfterInput(loadedAfter !== undefined ? String(loadedAfter) : '');
+    const loadedRows: DraftMemoRow[] = (memo.items || []).map((it) => ({
       name: it.name,
       qty: it.qty || '',
       price: it.price > 0 ? String(it.price) : '',
@@ -489,7 +572,10 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     setMemoRows(loadedRows);
     initialMemoSnapshotRef.current = serializeMemoSnapshot(
       memo.note || '',
-      extractSaveableItems(loadedRows)
+      extractSaveableItems(loadedRows),
+      mode,
+      loadedBefore,
+      loadedAfter
     );
     setIsMemoEditorOpen(true);
   };
@@ -499,12 +585,27 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     const s = latestRef.current;
     if (s.isReadOnly || isSavingMemoRef.current) return;
     const valid = extractSaveableItems(s.memoRows);
-    if (valid.length === 0) {
-      onNotify('info', t.toasts.needMemoItem);
+    const beforeVal = parseCashInput(s.cashBeforeInput);
+    const afterVal = parseCashInput(s.cashAfterInput);
+    const hasCash = beforeVal !== undefined || afterVal !== undefined;
+    const mode: BazarMemoCalcMode = hasCash ? 'cash_count' : 'items';
+
+    if (valid.length === 0 && !hasCash) {
+      onNotify('info', t.memo.needMemoItemOrCash);
+      return;
+    }
+    if (beforeVal !== undefined && afterVal !== undefined && afterVal > beforeVal) {
+      onNotify('error', t.memo.cashAfterExceedsBefore);
       return;
     }
 
-    const currentSnap = serializeMemoSnapshot(s.memoNoteText, valid);
+    const currentSnap = serializeMemoSnapshot(
+      s.memoNoteText,
+      valid,
+      mode,
+      beforeVal,
+      afterVal
+    );
     if (s.editingMemoId && currentSnap === initialMemoSnapshotRef.current) {
       onNotify('success', t.toasts.memoSaved);
       resetMemoFields();
@@ -514,7 +615,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
 
     isSavingMemoRef.current = true;
     setIsSavingMemo(true);
-    const total = valid.reduce((sum, item) => sum + item.price, 0);
+    const total = hasCash
+      ? computeCashSpent(beforeVal, afterVal)
+      : valid.reduce((sum, item) => sum + item.price, 0);
     try {
       await s.onSaveMemo(
         {
@@ -524,6 +627,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
           wallet: s.memoWallet,
           items: valid,
           total,
+          calcMode: mode,
+          ...(beforeVal !== undefined ? { cashBefore: beforeVal } : {}),
+          ...(afterVal !== undefined ? { cashAfter: afterVal } : {}),
           note: s.memoNoteText.trim(),
         },
         s.editingMemoId || undefined
@@ -542,12 +648,25 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     if (isSavingMemoRef.current) return;
     const s = latestRef.current;
     const valid = extractSaveableItems(s.memoRows);
-    const currentSnap = serializeMemoSnapshot(s.memoNoteText, valid);
+    const beforeVal = parseCashInput(s.cashBeforeInput);
+    const afterVal = parseCashInput(s.cashAfterInput);
+    const hasCash = beforeVal !== undefined || afterVal !== undefined;
+    const mode: BazarMemoCalcMode = hasCash ? 'cash_count' : 'items';
+    const canSave = valid.length > 0 || hasCash;
+    const currentSnap = serializeMemoSnapshot(
+      s.memoNoteText,
+      valid,
+      mode,
+      beforeVal,
+      afterVal
+    );
 
-    if (!s.isReadOnly && valid.length > 0 && currentSnap !== initialMemoSnapshotRef.current) {
+    if (!s.isReadOnly && canSave && currentSnap !== initialMemoSnapshotRef.current) {
       isSavingMemoRef.current = true;
       setIsSavingMemo(true);
-      const total = valid.reduce((sum, item) => sum + item.price, 0);
+      const total = hasCash
+        ? computeCashSpent(beforeVal, afterVal)
+        : valid.reduce((sum, item) => sum + item.price, 0);
       try {
         await s.onSaveMemo(
           {
@@ -557,6 +676,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
             wallet: s.memoWallet,
             items: valid,
             total,
+            calcMode: mode,
+            ...(beforeVal !== undefined ? { cashBefore: beforeVal } : {}),
+            ...(afterVal !== undefined ? { cashAfter: afterVal } : {}),
             note: s.memoNoteText.trim(),
           },
           s.editingMemoId || undefined
@@ -773,15 +895,28 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const openExpenseDrawerForActive = () => {
     if (isReadOnly) return;
     const valid = extractSaveableItems(memoRows);
-    if (valid.length === 0) {
-      onNotify('error', t.toasts.needMemoItem);
-      return;
+
+    if (hasCashCount) {
+      if (isCashAfterHigher) {
+        onNotify('error', t.memo.cashAfterExceedsBefore);
+        return;
+      }
+      if (cashSpentTotal <= 0) {
+        onNotify('error', t.memo.needCashAmountsForExpense);
+        return;
+      }
+    } else {
+      if (valid.length === 0) {
+        onNotify('error', t.toasts.needMemoItem);
+        return;
+      }
+      if (itemsPriceTotal <= 0) {
+        onNotify('error', t.toasts.needMemoPriceForExpense);
+        return;
+      }
     }
-    const total = valid.reduce((s, item) => s + item.price, 0);
-    if (total <= 0) {
-      onNotify('error', t.toasts.needMemoPriceForExpense);
-      return;
-    }
+
+    const total = hasCashCount ? cashSpentTotal : itemsPriceTotal;
     const defaultTitle =
       memoNoteText.trim() || `${t.memo.bazarMemoPrefix} (${memoDate})`;
     setDrawerTitle(defaultTitle);
@@ -806,13 +941,21 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
       category: memoCategory,
       subCategory: memoSubCategory,
       wallet: memoWallet,
+      calcMode: effectiveCalcMode,
+      ...(hasCashCount && parsedCashBefore !== undefined ? { cashBefore: parsedCashBefore } : {}),
+      ...(hasCashCount && parsedCashAfter !== undefined ? { cashAfter: parsedCashAfter } : {}),
     });
   };
 
   const openExpenseDrawerForSaved = (memo: BazarMemo) => {
     if (isReadOnly) return;
     if (memo.total <= 0) {
-      onNotify('error', t.toasts.needMemoPriceForExpense);
+      onNotify(
+        'error',
+        memo.calcMode === 'cash_count'
+          ? t.memo.needCashAmountsForExpense
+          : t.toasts.needMemoPriceForExpense
+      );
       return;
     }
     const defaultTitle =
@@ -832,11 +975,14 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
       source: 'saved',
       defaultTitle,
       amount: memo.total,
-      items: memo.items,
+      items: memo.items || [],
       date: memo.date || getTodayISO(),
       category: safeCat,
       subCategory: memo.subCategory || '',
       wallet: safeWallet,
+      calcMode: memo.calcMode || 'items',
+      ...(typeof memo.cashBefore === 'number' ? { cashBefore: memo.cashBefore } : {}),
+      ...(typeof memo.cashAfter === 'number' ? { cashAfter: memo.cashAfter } : {}),
     });
   };
 
@@ -844,12 +990,20 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     if (!expenseDrawer || isLoggingExpense || isReadOnly) return;
     setIsLoggingExpense(true);
     try {
+      const isCashMode = expenseDrawer.calcMode === 'cash_count';
       const itemsDescription = expenseDrawer.items
         .map((i) => {
           const label = i.qty ? `${i.name} (${i.qty})` : i.name;
           return i.price > 0 ? `${label}: ${formatMoney(i.price, currency)}` : label;
         })
         .join(', ');
+      const cashBreakdown =
+        isCashMode && expenseDrawer.cashBefore !== undefined
+          ? `${t.memo.cashBeforeLabel}: ${formatMoney(expenseDrawer.cashBefore, currency)}, ${
+              t.memo.cashAfterLabel
+            }: ${formatMoney(expenseDrawer.cashAfter ?? 0, currency)}`
+          : '';
+      const combinedNote = [cashBreakdown, itemsDescription].filter(Boolean).join(' · ');
       const finalTitle =
         drawerTitle.trim() || `${t.memo.bazarMemoPrefix} (${drawerDate})`;
 
@@ -860,16 +1014,23 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
         ...(drawerSubCategory ? { subCategory: drawerSubCategory } : {}),
         wallet: drawerWallet,
         rawDate: drawerDate,
-        note: itemsDescription,
+        note: combinedNote,
       });
 
       const wasActive = expenseDrawer.source === 'active';
-      // If user edited an existing saved memo (e.g. entered prices at the market) and logged it,
-      // persist those item price/check updates silently on the saved memo too
+      // If user edited an existing saved memo (e.g. entered prices or before/after cash at the market) and logged it,
+      // persist those updates silently on the saved memo too
       if (wasActive && editingMemoId) {
         const valid = extractSaveableItems(memoRows);
-        const currentSnap = serializeMemoSnapshot(memoNoteText, valid);
-        if (valid.length > 0 && currentSnap !== initialMemoSnapshotRef.current) {
+        const currentSnap = serializeMemoSnapshot(
+          memoNoteText,
+          valid,
+          effectiveCalcMode,
+          parsedCashBefore,
+          parsedCashAfter
+        );
+        const canPersist = valid.length > 0 || hasCashCount;
+        if (canPersist && currentSnap !== initialMemoSnapshotRef.current) {
           initialMemoSnapshotRef.current = currentSnap;
           await onSaveMemo(
             {
@@ -879,6 +1040,13 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
               wallet: drawerWallet,
               items: valid,
               total: expenseDrawer.amount,
+              calcMode: effectiveCalcMode,
+              ...(hasCashCount && parsedCashBefore !== undefined
+                ? { cashBefore: parsedCashBefore }
+                : {}),
+              ...(hasCashCount && parsedCashAfter !== undefined
+                ? { cashAfter: parsedCashAfter }
+                : {}),
               note: memoNoteText.trim(),
             },
             editingMemoId
@@ -1153,7 +1321,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
             </div>
 
             {/* Optional Memo Title */}
-            <div className="shrink-0 px-5 pt-1.5 pb-2.5">
+            <div className="shrink-0 px-5 pt-1.5 pb-2">
               <input
                 type="text"
                 maxLength={500}
@@ -1264,7 +1432,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                         }`}
                       />
 
-                      {/* Price */}
+                      {/* Optional Item Price (always available in unified mode) */}
                       <div
                         onClick={() => priceInputRefs.current[idx]?.focus()}
                         className="ml-2 flex min-w-[68px] max-w-[104px] shrink-0 cursor-text items-baseline justify-end sm:min-w-[84px] sm:max-w-[118px]"
@@ -1357,15 +1525,161 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
               )}
             </div>
 
+            {/* Collapsible Cash Count (Before & After) Strip */}
+            <div className="shrink-0 border-t border-slate-100 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-950/30">
+              <div className="flex items-center justify-between gap-2 px-4 py-2 sm:px-5">
+                <button
+                  type="button"
+                  onClick={() => setIsCashCountOpen((prev) => !prev)}
+                  aria-expanded={isCashCountOpen}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold transition-colors ${
+                        hasCashCount
+                          ? 'bg-emerald-100 text-[#16845B] dark:bg-emerald-950/70 dark:text-emerald-400'
+                          : 'bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {isCashCountOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5 rotate-180 transition-transform" />
+                      ) : (
+                        <Plus className="h-3 w-3" />
+                      )}
+                    </span>
+                    <span className="truncate text-xs font-bold text-slate-600 dark:text-slate-300">
+                      {t.memo.cashCountToggle}
+                    </span>
+                  </span>
+
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {!isCashCountOpen && hasCashCount && (
+                      <span className="font-mono-num rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400">
+                        {formatMoney(parsedCashBefore ?? 0, currency)} →{' '}
+                        {formatMoney(parsedCashAfter ?? 0, currency)}
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${
+                        isCashCountOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {isCashCountOpen && hasCashCount && !isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCashBeforeInput('');
+                      setCashAfterInput('');
+                    }}
+                    className="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-rose-400"
+                  >
+                    {t.memo.cashCountClear}
+                  </button>
+                )}
+              </div>
+
+              {isCashCountOpen && (
+                <div className="px-4 pb-3 pt-0.5 sm:px-5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#16845B] dark:border-slate-700/80 dark:bg-slate-900 dark:focus-within:border-emerald-500">
+                      <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        {t.memo.cashBeforeLabel}
+                      </span>
+                      <div className="mt-0.5 flex items-baseline gap-1">
+                        <span className="select-none text-sm font-semibold text-slate-400 dark:text-slate-500">
+                          {currency}
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          readOnly={isReadOnly}
+                          placeholder="0"
+                          value={cashBeforeInput}
+                          onChange={(e) => setCashBeforeInput(e.target.value)}
+                          className="no-spinner w-full bg-transparent font-mono-num text-sm font-bold tabular-nums text-[#102A43] placeholder:text-slate-300 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-600"
+                        />
+                      </div>
+                    </label>
+
+                    <label
+                      className={`block rounded-xl border bg-white px-3 py-2 transition-colors dark:bg-slate-900 ${
+                        isCashAfterHigher
+                          ? 'border-rose-300 focus-within:border-rose-500 dark:border-rose-800 dark:focus-within:border-rose-500'
+                          : 'border-slate-200 focus-within:border-[#16845B] dark:border-slate-700/80 dark:focus-within:border-emerald-500'
+                      }`}
+                    >
+                      <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        {t.memo.cashAfterLabel}
+                      </span>
+                      <div className="mt-0.5 flex items-baseline gap-1">
+                        <span className="select-none text-sm font-semibold text-slate-400 dark:text-slate-500">
+                          {currency}
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          readOnly={isReadOnly}
+                          placeholder="0"
+                          value={cashAfterInput}
+                          onChange={(e) => setCashAfterInput(e.target.value)}
+                          className="no-spinner w-full bg-transparent font-mono-num text-sm font-bold tabular-nums text-[#102A43] placeholder:text-slate-300 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-600"
+                        />
+                      </div>
+                    </label>
+                  </div>
+
+                  {isCashAfterHigher && (
+                    <p className="mt-2 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                      {t.memo.cashAfterExceedsBefore}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Compact Summary & Icon Action Buttons Footer */}
             <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-4 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-950/50">
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  {t.common.total}
+                  {hasCashCount ? t.memo.cashSpentSummary : t.common.total}
                 </p>
                 <p className="truncate font-mono-num text-lg font-extrabold tabular-nums text-[#16845B] dark:text-emerald-400">
                   {formatMoney(memoTotal, currency)}
                 </p>
+                {cashVsItemsDiff !== null && (
+                  <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.memo.itemsSubtotalLabel}{' '}
+                    <span className="font-mono-num font-semibold tabular-nums">
+                      {formatMoney(itemsPriceTotal, currency)}
+                    </span>
+                    {cashVsItemsDiff > 0 && (
+                      <>
+                        {' · '}
+                        {t.memo.unlistedCashLabel}{' '}
+                        <span className="font-mono-num font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                          {formatMoney(cashVsItemsDiff, currency)}
+                        </span>
+                      </>
+                    )}
+                    {cashVsItemsDiff < 0 && (
+                      <>
+                        {' · '}
+                        {t.memo.cashDiffLabel}{' '}
+                        <span className="font-mono-num font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+                          -{formatMoney(Math.abs(cashVsItemsDiff), currency)}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                )}
               </div>
 
               {!isReadOnly && (
@@ -1511,7 +1825,10 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                                     : `${t.memo.bazarMemoPrefix} (${memo.date})`}
                                 </h4>
                                 <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                                  {memo.date} · {memo.items.length} {t.memo.itemsCountSuffix}
+                                  {memo.date} ·{' '}
+                                  {memo.items.length > 0
+                                    ? `${memo.items.length} ${t.memo.itemsCountSuffix}`
+                                    : t.memo.cashCountHint}
                                 </p>
                               </div>
                               <div className="-mt-1 -mr-1 flex shrink-0 items-center gap-1">
@@ -1544,50 +1861,75 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                               </div>
                             </div>
 
-                            {/* Tight Borderless Item Preview */}
-                            <div className="mt-2.5 space-y-0.5 text-xs">
-                              {memo.items.slice(0, 6).map((item, i) => (
-                                <div
-                                  key={i}
-                                  className="flex items-baseline justify-between gap-3 text-slate-700 dark:text-slate-300"
-                                >
-                                  <span className="min-w-0 truncate">
-                                    <span
-                                      className={
-                                        item.checked
-                                          ? 'text-slate-400 line-through dark:text-slate-500'
-                                          : ''
-                                      }
-                                    >
-                                      {item.name}
-                                    </span>
-                                    {item.qty && (
-                                      <span
-                                        className={`ml-1.5 text-[11px] text-slate-400 dark:text-slate-500 ${
-                                          item.checked ? 'line-through' : ''
-                                        }`}
-                                      >
-                                        · {item.qty}
-                                      </span>
-                                    )}
+                            {/* Cash Count Summary Strip */}
+                            {memo.calcMode === 'cash_count' &&
+                              typeof memo.cashBefore === 'number' && (
+                                <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                                  <span>
+                                    {t.memo.cashBeforeLabel}:{' '}
+                                    <strong className="font-mono-num tabular-nums text-[#102A43] dark:text-slate-100">
+                                      {formatMoney(memo.cashBefore, currency)}
+                                    </strong>
                                   </span>
-                                  <span className="shrink-0 font-normal tabular-nums text-[#102A43] dark:text-slate-200">
-                                    {item.price > 0 ? formatMoney(item.price, currency) : '—'}
+                                  <span>
+                                    {t.memo.cashAfterLabel}:{' '}
+                                    <strong className="font-mono-num tabular-nums text-[#102A43] dark:text-slate-100">
+                                      {formatMoney(memo.cashAfter ?? 0, currency)}
+                                    </strong>
                                   </span>
                                 </div>
-                              ))}
-                              {memo.items.length > 6 && (
-                                <p className="pt-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                                  +{memo.items.length - 6} {t.memo.itemsCountSuffix}
-                                </p>
                               )}
-                            </div>
+
+                            {/* Tight Borderless Item Preview */}
+                            {memo.items.length > 0 && (
+                              <div className="mt-2.5 space-y-0.5 text-xs">
+                                {memo.items.slice(0, 6).map((item, i) => (
+                                  <div
+                                    key={i}
+                                    className="flex items-baseline justify-between gap-3 text-slate-700 dark:text-slate-300"
+                                  >
+                                    <span className="min-w-0 truncate">
+                                      <span
+                                        className={
+                                          item.checked
+                                            ? 'text-slate-400 line-through dark:text-slate-500'
+                                            : ''
+                                        }
+                                      >
+                                        {item.name}
+                                      </span>
+                                      {item.qty && (
+                                        <span
+                                          className={`ml-1.5 text-[11px] text-slate-400 dark:text-slate-500 ${
+                                            item.checked ? 'line-through' : ''
+                                          }`}
+                                        >
+                                          · {item.qty}
+                                        </span>
+                                      )}
+                                    </span>
+                                    {(memo.calcMode !== 'cash_count' || item.price > 0) && (
+                                      <span className="shrink-0 font-normal tabular-nums text-[#102A43] dark:text-slate-200">
+                                        {item.price > 0 ? formatMoney(item.price, currency) : '—'}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                                {memo.items.length > 6 && (
+                                  <p className="pt-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                                    +{memo.items.length - 6} {t.memo.itemsCountSuffix}
+                                  </p>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
                             <div className="min-w-0">
                               <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                {t.common.total}
+                                {memo.calcMode === 'cash_count'
+                                  ? t.memo.cashSpentSummary
+                                  : t.common.total}
                               </p>
                               <p className="truncate font-mono-num text-sm font-extrabold tabular-nums text-[#16845B] dark:text-emerald-400">
                                 {memo.total > 0

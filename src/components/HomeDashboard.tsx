@@ -69,6 +69,9 @@ const INCOME_CHART_COLORS = [
   '#64748B',
 ];
 
+let hasAutoCollapsedLaunchNudge = false;
+const LAUNCH_NUDGE_DURATION_MS = 8000;
+
 const ScrollRevealSection: React.FC<{
   index: number;
   children: React.ReactNode;
@@ -485,7 +488,154 @@ const SwipeableAccountStrip: React.FC<SwipeableAccountStripProps> = ({
   );
 };
 
+interface SurplusProgressRingProps {
+  leftAmount: number;
+  totalIncome: number;
+  totalExpense: number;
+  currency: CurrencySymbol;
+  leftLabel: string;
+  overLabel: string;
+  animKey: string;
+}
+
+const SurplusProgressRing: React.FC<SurplusProgressRingProps> = ({
+  leftAmount,
+  totalIncome,
+  totalExpense,
+  currency,
+  leftLabel,
+  overLabel,
+  animKey,
+}) => {
+  const arcRef = useRef<SVGCircleElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const circumference = 251.2;
+  const isOver = leftAmount < 0;
+  const isIncomeGreater = !isOver && totalIncome > totalExpense;
+  const ratio = isOver
+    ? 1
+    : totalIncome > 0
+      ? Math.max(0, Math.min(1, leftAmount / totalIncome))
+      : 0;
+  const targetOffset = circumference * (1 - ratio);
+  const strokeColor = isOver ? '#e11d48' : '#15803d';
+  const displayAmount = isOver ? Math.abs(leftAmount) : leftAmount;
+  const formattedAmount = formatMoney(displayAmount, currency);
+  const amountSizeClass =
+    formattedAmount.length > 10
+      ? 'text-[9px]'
+      : formattedAmount.length > 8
+        ? 'text-[10px]'
+        : formattedAmount.length > 6
+          ? 'text-[11px]'
+          : 'text-[12px]';
+
+  const outerGlowClass = isOver
+    ? 'soft-ring-outer-red bg-rose-50/80 dark:bg-slate-800/85'
+    : isIncomeGreater
+      ? 'soft-ring-outer-mint bg-[#F4FAF6] dark:bg-slate-800/85'
+      : 'soft-ring-outer bg-[#F4FAF6] dark:bg-slate-800/80';
+
+  useEffect(() => {
+    const arc = arcRef.current;
+    const wrap = wrapRef.current;
+    if (!arc) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      arc.style.transition = 'none';
+      arc.style.strokeDashoffset = String(targetOffset);
+      return;
+    }
+
+    // Always animate smoothly from 0% (empty) up to the target arc value
+    arc.style.transition = 'none';
+    arc.style.strokeDashoffset = String(circumference);
+
+    if (wrap) {
+      wrap.classList.remove('ring-animate-pop');
+      void wrap.offsetWidth;
+      wrap.classList.add('ring-animate-pop');
+    }
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (!arcRef.current) return;
+        arcRef.current.style.transition =
+          'stroke-dashoffset 0.75s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.3s ease';
+        arcRef.current.style.strokeDashoffset = String(targetOffset);
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [targetOffset, isOver, animKey]);
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`${outerGlowClass} relative ml-0.5 flex h-[104px] w-[104px] shrink-0 items-center justify-center rounded-full transition-shadow duration-300`}
+    >
+      <svg className="h-[96px] w-[96px] -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
+        <circle
+          cx="50"
+          cy="50"
+          r="40"
+          fill="none"
+          className={
+            isOver
+              ? 'stroke-rose-100 dark:stroke-rose-950/60'
+              : 'stroke-slate-200 dark:stroke-slate-700/80'
+          }
+          strokeWidth="8"
+        />
+        <circle
+          ref={arcRef}
+          cx="50"
+          cy="50"
+          r="40"
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="8"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference}
+        />
+      </svg>
+      <div className="soft-ring-inner absolute flex h-[70px] w-[70px] flex-col items-center justify-center rounded-full bg-white px-1 text-center dark:bg-slate-900">
+        <span
+          className={`text-[9.5px] font-bold uppercase ${
+            isOver
+              ? 'text-rose-500 dark:text-rose-400'
+              : 'text-slate-400 dark:text-slate-500'
+          }`}
+        >
+          {isOver ? overLabel : leftLabel}
+        </span>
+        <span
+          className={`font-mono-num mt-0.5 max-w-full whitespace-nowrap font-extrabold leading-tight tabular-nums ${amountSizeClass} ${
+            isOver
+              ? 'text-rose-600 dark:text-rose-400'
+              : 'text-[#15803d] dark:text-emerald-400'
+          }`}
+        >
+          {formattedAmount}
+        </span>
+      </div>
+    </div>
+  );
+};
+
 interface HomeDashboardProps {
+  userDisplayName?: string;
+  showPriorityNudgeCard?: boolean;
   transactions: Transaction[];
   wallets: string[];
   savingsList: string[];
@@ -520,11 +670,14 @@ interface HomeDashboardProps {
   onInspectDebt: (tx: Transaction) => void;
   onStartAddingTx: () => void;
   onStartAddingIncome?: () => void;
+  onStartAddingExpense?: (category?: string) => void;
   onAddAccount?: (type: 'wallet' | 'savings') => void;
   isReadOnly?: boolean;
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+  userDisplayName = '',
+  showPriorityNudgeCard = true,
   transactions,
   wallets,
   savingsList,
@@ -551,6 +704,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onInspectDebt,
   onStartAddingTx,
   onStartAddingIncome,
+  onStartAddingExpense,
   onAddAccount,
   isReadOnly = false,
 }) => {
@@ -562,6 +716,40 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [pieRevealed, setPieRevealed] = useState(false);
   const [budgetBarRevealed, setBudgetBarRevealed] = useState(false);
   const [savingBarRevealed, setSavingBarRevealed] = useState(false);
+  const [showAllGoals, setShowAllGoals] = useState(false);
+  const [showAllBudgets, setShowAllBudgets] = useState(false);
+  const [isNudgeExpanded, setIsNudgeExpanded] = useState(
+    () => showPriorityNudgeCard && !hasAutoCollapsedLaunchNudge
+  );
+  const [isNudgeAutoTimerActive, setIsNudgeAutoTimerActive] = useState(
+    () => showPriorityNudgeCard && !hasAutoCollapsedLaunchNudge
+  );
+  const [isNudgePaused, setIsNudgePaused] = useState(false);
+  const prevShowNudgePrefRef = useRef(showPriorityNudgeCard);
+
+  useEffect(() => {
+    if (prevShowNudgePrefRef.current === showPriorityNudgeCard) return;
+    prevShowNudgePrefRef.current = showPriorityNudgeCard;
+    if (showPriorityNudgeCard) {
+      setIsNudgeExpanded(true);
+      setIsNudgeAutoTimerActive(false);
+    } else {
+      setIsNudgeExpanded(false);
+      setIsNudgeAutoTimerActive(false);
+    }
+  }, [showPriorityNudgeCard]);
+
+  useEffect(() => {
+    if (!showPriorityNudgeCard || !isNudgeExpanded || !isNudgeAutoTimerActive || isNudgePaused) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      hasAutoCollapsedLaunchNudge = true;
+      setIsNudgeAutoTimerActive(false);
+      setIsNudgeExpanded(false);
+    }, LAUNCH_NUDGE_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [showPriorityNudgeCard, isNudgeExpanded, isNudgeAutoTimerActive, isNudgePaused]);
   const [goalsCardsEntered, setGoalsCardsEntered] = useState(
     () =>
       typeof window === 'undefined' ||
@@ -571,7 +759,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   );
   const [goalsCardsSettled, setGoalsCardsSettled] = useState(goalsCardsEntered);
   const [showNetWorthTrendNote, setShowNetWorthTrendNote] = useState(false);
-  const [showIncExpInsightNote, setShowIncExpInsightNote] = useState(false);
   const [quickBalanceTab, setQuickBalanceTab] = useState<
     'wallets' | 'savings' | 'lent' | 'liabilities' | null
   >(null);
@@ -1476,7 +1663,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
     let totalIncome = 0;
     let totalExpense = 0;
+    let depositTransfers = 0;
     let todayExpense = 0;
+    const savingsSet = new Set(savingsList);
 
     filteredTxs.forEach((tx) => {
       if (tx.type === 'income') {
@@ -1484,6 +1673,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       } else if (tx.type === 'expense') {
         totalExpense += tx.amount;
         if (tx.rawDate === todayISO) todayExpense += tx.amount;
+      } else if (tx.type === 'transfer') {
+        const toSav = Boolean(tx.toWallet && savingsSet.has(tx.toWallet));
+        const fromSav = Boolean(tx.fromWallet && savingsSet.has(tx.fromWallet));
+        if (toSav && !fromSav) {
+          depositTransfers += tx.amount;
+        }
       } else if (tx.type === 'adjustment') {
         if (tx.amount > 0) {
           totalIncome += tx.amount;
@@ -1505,7 +1700,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       });
     }
 
-    const netSavings = totalIncome - totalExpense;
+    const netSavings = totalIncome - totalExpense - depositTransfers;
     const expenseRatioPct =
       totalIncome > 0
         ? Math.min(100, Math.max(0, (totalExpense / totalIncome) * 100))
@@ -1513,93 +1708,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         ? 100
         : 0;
 
-    // Daily Safe-to-Spend / Rebalance / Average Burn Rate
-    let dailyInsight: {
-      tone: 'ok' | 'amber' | 'over' | 'neutral';
-      text: string;
-    } | null = null;
-
-    if (sharedActivityFilter !== 'all' && !isFuturePeriod) {
-      if (isActivePeriod && totalIncome > 0) {
-        if (netSavings >= 0) {
-          const openingAllowance =
-            (netSavings + todayExpense) / Math.max(1, daysLeftIncludingToday);
-          const overspentToday = todayExpense > 0 && todayExpense > openingAllowance;
-
-          if (overspentToday && daysAfterToday > 0) {
-            const perDayTomorrow = Math.floor(netSavings / daysAfterToday);
-            dailyInsight = {
-              tone: 'amber',
-              text: `${formatMoney(perDayTomorrow, currency)}${t.dashboard.perDayFromTomorrowSuffix}`,
-            };
-          } else if (daysLeftIncludingToday <= 1) {
-            dailyInsight = {
-              tone: overspentToday ? 'amber' : 'ok',
-              text: `${formatMoney(netSavings, currency)} ${t.dashboard.leftTodaySuffix}`,
-            };
-          } else {
-            const perDayLeft = Math.floor(netSavings / daysLeftIncludingToday);
-            dailyInsight = {
-              tone: 'ok',
-              text: `${formatMoney(perDayLeft, currency)}${t.dashboard.perDayLeftSuffix}`,
-            };
-          }
-        } else {
-          const avgSpent = Math.round(totalExpense / Math.max(1, elapsedDays));
-          dailyInsight = {
-            tone: 'over',
-            text: `${t.dashboard.avgPerDayPrefix} ${formatMoney(avgSpent, currency)}${t.dashboard.avgPerDaySpentSuffix}`,
-          };
-        }
-      } else if (totalExpense > 0 && elapsedDays > 0) {
-        const avgSpent = Math.round(totalExpense / elapsedDays);
-        dailyInsight = {
-          tone: 'neutral',
-          text: `${t.dashboard.avgPerDayPrefix} ${formatMoney(avgSpent, currency)}${
-            isActivePeriod ? t.dashboard.avgPerDaySpentSuffix : t.dashboard.avgPerDaySuffix
-          }`,
-        };
-      }
-    }
-
-    // Fair Period-over-Period Comparison (only when prior period has expenses)
-    let expenseCompare: {
-      deltaPct: number;
-      direction: 'down' | 'up' | 'flat';
-      text: string;
-      curAmount: number;
-      prevAmount: number;
-      rangeLabel: string;
-    } | null = null;
-
-    if (
-      sharedActivityFilter !== 'all' &&
-      !isFuturePeriod &&
-      prevCompareExpense > 0 &&
-      compareLabel
-    ) {
-      const deltaPct = Math.round(
-        ((curCompareExpense - prevCompareExpense) / prevCompareExpense) * 100
-      );
-      const direction: 'down' | 'up' | 'flat' =
-        deltaPct < 0 ? 'down' : deltaPct > 0 ? 'up' : 'flat';
-      const pctText =
-        direction === 'flat'
-          ? `${t.dashboard.samePaceLabel} ${compareLabel}`
-          : `${direction === 'down' ? '▼' : '▲'} ${Math.abs(deltaPct)}% ${compareLabel}`;
-      expenseCompare = {
-        deltaPct,
-        direction,
-        text: pctText,
-        curAmount: curCompareExpense,
-        prevAmount: prevCompareExpense,
-        rangeLabel: compareDetailRange,
-      };
-    }
-
     return {
       totalIncome,
       totalExpense,
+      depositTransfers,
       netSavings,
       expenseRatioPct,
       periodTitle,
@@ -1611,18 +1723,16 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       todayExpense,
       daysLeftIncludingToday,
       daysAfterToday,
-      dailyInsight,
-      expenseCompare,
     };
   }, [
     transactions,
+    savingsList,
     sharedActivityFilter,
     periodMonthOffset,
     periodYearOffset,
     periodCustomOffset,
     customDateFrom,
     customDateTo,
-    currency,
     lang,
     t,
   ]);
@@ -1632,9 +1742,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       .map((goal) => {
         const spent = monthlySpentByCategory[goal.category] || 0;
         const pct = goal.monthlyLimit > 0 ? (spent / goal.monthlyLimit) * 100 : 0;
-        return { goal, spent, pct };
+        const isOver = spent > goal.monthlyLimit;
+        return { goal, spent, pct, isOver };
       })
-      .sort((a, b) => b.pct - a.pct);
+      .sort((a, b) => {
+        if (a.isOver !== b.isOver) return Number(b.isOver) - Number(a.isOver);
+        return b.pct - a.pct;
+      });
 
     const totalLimit = budgetGoals.reduce((sum, g) => sum + g.monthlyLimit, 0);
     const totalSpent = budgetGoals.reduce(
@@ -1653,13 +1767,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       lang
     );
     const items = savingGoals
-      .map((goal) => ({
-        goal,
-        progress:
+      .map((goal) => {
+        const progress =
           progressMap.get(goal.id) ||
-          computeSavingGoalProgress(goal, transactions, savingsList, lang),
-      }))
-      .sort((a, b) => b.progress.pct - a.progress.pct);
+          computeSavingGoalProgress(goal, transactions, savingsList, lang);
+        const isFulfilled = progress.savedAmount >= goal.targetAmount;
+        return { goal, progress, isFulfilled };
+      })
+      .sort((a, b) => {
+        if (a.isFulfilled !== b.isFulfilled) {
+          return Number(a.isFulfilled) - Number(b.isFulfilled);
+        }
+        return b.goal.targetAmount - a.goal.targetAmount;
+      });
 
     const totalTarget = savingGoals.reduce((sum, g) => sum + g.targetAmount, 0);
     const totalSaved = items.reduce((sum, item) => sum + Math.max(0, item.progress.savedAmount), 0);
@@ -1667,6 +1787,59 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
     return { items, totalTarget, totalSaved, totalPct };
   }, [savingGoals, transactions, savingsList, lang]);
+
+  const currentMonthSavedTotal = useMemo(() => {
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth();
+    const savingsSet = new Set(savingsList);
+    let total = 0;
+    transactions.forEach((tx) => {
+      if (!tx.rawDate) return;
+      const d = parseLocalDate(tx.rawDate);
+      if (d.getFullYear() !== curYear || d.getMonth() !== curMonth) return;
+      if (tx.type === 'transfer') {
+        const toSav = Boolean(tx.toWallet && savingsSet.has(tx.toWallet));
+        const fromSav = Boolean(tx.fromWallet && savingsSet.has(tx.fromWallet));
+        if (toSav && !fromSav) total += tx.amount;
+      } else if (tx.type === 'income' && tx.wallet && savingsSet.has(tx.wallet)) {
+        total += tx.amount;
+      }
+    });
+    return total;
+  }, [transactions, savingsList]);
+
+  const todayExpensesCount = useMemo(() => {
+    const todayISO = getTodayISO();
+    let count = 0;
+    transactions.forEach((tx) => {
+      if (tx.rawDate !== todayISO) return;
+      if (tx.type === 'expense' || (tx.type === 'adjustment' && tx.amount < 0)) {
+        count += 1;
+      }
+    });
+    return count;
+  }, [transactions]);
+
+  const greetingHeadline = useMemo(() => {
+    const hour = new Date().getHours();
+    const prefix =
+      hour >= 5 && hour < 12
+        ? t.dashboard.greetingMorning
+        : hour >= 12 && hour < 17
+        ? t.dashboard.greetingAfternoon
+        : hour >= 17 && hour < 21
+        ? t.dashboard.greetingEvening
+        : t.dashboard.greetingWelcome;
+    const firstName = (userDisplayName || '').trim().split(/\s+/)[0] || '';
+    return firstName ? `${prefix}, ${firstName}! 👋` : `${prefix}! 👋`;
+  }, [
+    userDisplayName,
+    t.dashboard.greetingMorning,
+    t.dashboard.greetingAfternoon,
+    t.dashboard.greetingEvening,
+    t.dashboard.greetingWelcome,
+  ]);
 
   const pieReportData = useMemo(
     () =>
@@ -1847,19 +2020,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
               <div className="relative z-10">
                 {/* Top Header: Title & Date + Breakdown Cue */}
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <span className="truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400 sm:text-xs">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="truncate text-[11px] font-bold uppercase tracking-[0.06em] text-emerald-100/90 sm:text-xs">
                     {t.dashboard.netWorth}
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-slate-400/85 sm:text-xs">
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-50 sm:text-xs">
                     <span>{formatDisplayDate(getTodayISO(), lang)}</span>
-                    <ChevronRight className="h-3.5 w-3.5 text-slate-400/75 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-blue-300" />
+                    <ChevronRight className="h-3.5 w-3.5 text-emerald-200 transition-transform duration-200 group-hover:translate-x-0.5" />
                   </span>
                 </div>
 
                 {/* Main Amount + Trend Indicator */}
-                <div className="mb-2.5 flex min-w-0 flex-nowrap items-center gap-2">
-                  <div className="font-mono-num min-w-0 truncate text-[24px] leading-tight font-bold tracking-tight tabular-nums sm:text-[28px]">
+                <div className="mb-4 flex min-w-0 flex-nowrap items-center gap-2">
+                  <div className="font-mono-num min-w-0 truncate text-[26px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-[30px]">
                     <AnimatedMoneyValue
                       value={metrics.absoluteNetWorth}
                       currency={currency}
@@ -1885,11 +2058,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[10px] leading-none transition-colors ${
                           isTrendPositive
                             ? showNetWorthTrendNote
-                              ? 'bg-emerald-400/30 text-emerald-200 ring-1 ring-emerald-300/50'
-                              : 'bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25'
+                              ? 'bg-emerald-300/35 text-emerald-100 ring-1 ring-emerald-200/60'
+                              : 'bg-white/15 text-emerald-200 hover:bg-white/25'
                             : showNetWorthTrendNote
-                            ? 'bg-[#ff6b6b]/30 text-rose-200 ring-1 ring-[#ff6b6b]/50'
-                            : 'bg-[#ff6b6b]/15 text-[#ff6b6b] hover:bg-[#ff6b6b]/25'
+                            ? 'bg-rose-400/35 text-rose-100 ring-1 ring-rose-300/60'
+                            : 'bg-rose-400/20 text-rose-200 hover:bg-rose-400/30'
                         }`}
                       >
                         {isTrendPositive ? '▲' : '▼'}
@@ -1898,25 +2071,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   )}
                 </div>
 
-                {/* Available Balance Interactive Glass Pill (1-tap Wallets) */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setQuickBalanceTab('wallets');
-                  }}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  className="mb-3 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.08] px-3 py-1 text-[11px] text-slate-300 transition-colors hover:border-white/20 hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
-                >
-                  <span className="truncate">{t.dashboard.availableCash}:</span>
-                  <strong className="font-mono-num shrink-0 font-bold tabular-nums text-white">
-                    {formatMoney(metrics.availableCashBalance, currency)}
-                  </strong>
-                  <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
-                </button>
-
                 {/* Card Footer: 2 Clean Quick-Action Buttons (Total Assets & Total Liabilities) */}
-                <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1924,10 +2080,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       setQuickBalanceTab('wallets');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.07] px-3 py-2 text-[11.5px] font-semibold text-slate-100 transition-colors hover:border-emerald-300/30 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                    className="flex min-h-[42px] min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-2xl border border-white/15 bg-white/10 px-3 py-2 text-[12px] font-bold text-white transition-colors hover:bg-white/18 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
                   >
-                    <TrendingUp className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                    <span className="truncate">{t.modals.totalAssetsLabel}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <TrendingUp className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
+                      <span className="truncate">{t.modals.totalAssetsLabel}</span>
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
                   </button>
 
                   <button
@@ -1937,10 +2096,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       setQuickBalanceTab('liabilities');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.07] px-3 py-2 text-[11.5px] font-semibold text-slate-100 transition-colors hover:border-purple-300/30 hover:bg-white/[0.13] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                    className="flex min-h-[42px] min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-2xl border border-white/15 bg-white/10 px-3 py-2 text-[12px] font-bold text-white transition-colors hover:bg-white/18 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
                   >
-                    <TrendingDown className="h-3.5 w-3.5 shrink-0 text-purple-300" />
-                    <span className="truncate">{t.modals.totalLiabilitiesLabel}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <TrendingDown className="h-3.5 w-3.5 shrink-0 text-rose-200" />
+                      <span className="truncate">{t.modals.totalLiabilitiesLabel}</span>
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
                   </button>
                 </div>
               </div>
@@ -2156,47 +2318,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           ...(sharedActivityFilter === 'yearly' ? { yearOffset: periodYearOffset } : {}),
           ...(sharedActivityFilter === 'custom' ? { customOffset: periodCustomOffset } : {}),
         };
-        const hasIncome = incExpSummary.totalIncome > 0;
-        const usedPct = hasIncome
-          ? Math.round((incExpSummary.totalExpense / incExpSummary.totalIncome) * 100)
-          : 0;
-        const leftAmount = incExpSummary.totalIncome - incExpSummary.totalExpense;
-        const cardState: 'none' | 'ok' | 'near' | 'over' = !hasIncome
-          ? 'none'
-          : usedPct > 100
-          ? 'over'
-          : usedPct >= 80
-          ? 'near'
-          : 'ok';
-
-        const statusText =
-          cardState === 'over'
-            ? t.dashboard.overspentLabel
-            : cardState === 'near'
-            ? t.dashboard.runningHighLabel
-            : t.dashboard.onTrackLabel;
-        const leftTileLabel =
-          cardState === 'over' ? t.dashboard.overByLabel : t.dashboard.leftLabel;
-
-        const fmtTileVal = (n: number) =>
-          Math.abs(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
-
-        const leftTileTheme =
-          cardState === 'ok'
-            ? 'bg-[#E4F3EA] text-[#0F6B45] dark:bg-emerald-950/55 dark:text-emerald-300'
-            : cardState === 'near'
-            ? 'bg-[#FFF1D6] text-[#8A5300] dark:bg-amber-950/55 dark:text-amber-300'
-            : cardState === 'over'
-            ? 'bg-[#FDEBEA] text-[#B42318] dark:bg-rose-950/55 dark:text-rose-300'
-            : 'bg-[#F4F7F6] text-[#5B6B7F] dark:bg-slate-800/70 dark:text-slate-400';
-
-        const expenseBarPct = Math.min(100, Math.max(0, incExpSummary.expenseRatioPct));
-        const hasExpenseOnly = !hasIncome && incExpSummary.totalExpense > 0;
-
-        const clampedTodayLabelPct =
-          incExpSummary.todayPct !== null
-            ? Math.min(92, Math.max(8, incExpSummary.todayPct))
-            : null;
+        const leftAmount =
+          incExpSummary.totalIncome - incExpSummary.totalExpense - incExpSummary.depositTransfers;
+        const isOver = leftAmount < 0;
+        const isZeroIncome = incExpSummary.totalIncome <= 0;
+        const ringAnimKey = `${sharedActivityFilter}-${periodMonthOffset}-${periodYearOffset}-${periodCustomOffset}-${incExpSummary.totalIncome}-${incExpSummary.totalExpense}-${incExpSummary.depositTransfers}`;
 
         return (
           <div
@@ -2242,7 +2368,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               handlePressEnd();
               onOpenFilterCard('incExp');
             }}
-            className="select-none overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+            className="select-none overflow-hidden rounded-[24px] border border-emerald-900/10 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
           >
             <div
               style={{
@@ -2250,9 +2376,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               }}
               className={!isSwipingIncExp ? 'transition-transform duration-200 ease-out' : ''}
             >
-              {/* Header: Card Title & Period Dropdown */}
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h3 className="shrink-0 whitespace-nowrap text-[13px] font-bold text-[#102A43] sm:text-sm dark:text-slate-100">
+              {/* Header: Card Title & Period Filter Button */}
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="shrink-0 whitespace-nowrap text-[15px] font-extrabold text-slate-900 dark:text-slate-100">
                   {t.dashboard.incomeExpenseSummary}
                 </h3>
                 <button
@@ -2266,17 +2392,26 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   }}
                   aria-label={t.modals.selectTimePeriod}
                   title={t.modals.selectTimePeriod}
-                  className="inline-flex min-h-[28px] min-w-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 text-xs font-semibold text-[#112A46] transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] sm:text-[13px] dark:text-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-[32px] min-w-0 cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#F4FAF6] px-3 py-1 text-xs font-bold text-[#14532d] transition-colors hover:bg-emerald-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
                 >
                   <span className="truncate">{incExpSummary.filterButtonLabel}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#5B6B7F] dark:text-slate-400" />
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                 </button>
               </div>
 
-              {/* 3-Column Tiles: Income | Expense | Left / Over by */}
-              <div className="grid grid-cols-[1fr_1fr_1.2fr] gap-1.5 sm:gap-2">
-                {/* Tile 1: Income (Value or Dashed + Add CTA) */}
-                {hasIncome ? (
+              {/* Left Circular Surplus/Over Ring + Right 4-Row Breakdown */}
+              <div className="flex items-center gap-3.5 sm:gap-4">
+                <SurplusProgressRing
+                  leftAmount={leftAmount}
+                  totalIncome={incExpSummary.totalIncome}
+                  totalExpense={incExpSummary.totalExpense}
+                  currency={currency}
+                  leftLabel={t.dashboard.leftLabel}
+                  overLabel={t.dashboard.overLabel}
+                  animKey={ringAnimKey}
+                />
+
+                <div className="min-w-0 flex-1 space-y-1.5 text-[12.5px]">
                   <button
                     type="button"
                     onClick={() => {
@@ -2284,239 +2419,107 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         onOpenDrilldown('income', null, filters.incExp, incExpPeriodContext);
                       }
                     }}
-                    className="min-w-0 cursor-pointer rounded-[14px] bg-[#F4F7F6] p-2.5 text-left transition-colors hover:bg-[#E9F2EE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E9E6A] dark:bg-slate-800/70 dark:hover:bg-slate-800"
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-[#F4FAF6] dark:hover:bg-slate-800/70"
                   >
-                    <div className="flex items-center gap-1 text-xs font-semibold text-[#5B6B7F] sm:text-[13px] dark:text-slate-400">
-                      <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#1E9E6A] dark:text-emerald-400" />
+                    <span className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-600 dark:text-slate-300">
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full bg-[#15803d] dark:bg-emerald-400"
+                      />
                       <span className="truncate">{t.common.income}</span>
-                    </div>
-                    <div className="font-mono-num mt-1 flex items-baseline gap-0.5 text-[15px] font-bold leading-tight tabular-nums text-[#112A46] sm:text-base dark:text-slate-100">
-                      <span className="shrink-0 text-[11px] font-medium text-[#5B6B7F] sm:text-xs dark:text-slate-400">
-                        {currency}
-                      </span>
-                      <span className="truncate">{fmtTileVal(incExpSummary.totalIncome)}</span>
-                    </div>
+                    </span>
+                    <span className="font-mono-num shrink-0 font-extrabold tabular-nums text-slate-800 dark:text-slate-100">
+                      {formatMoney(incExpSummary.totalIncome, currency)}
+                    </span>
                   </button>
-                ) : (
+
                   <button
                     type="button"
                     onClick={() => {
-                      if (isLongPressRef.current || didIncExpSwipeRef.current) return;
-                      if (onStartAddingIncome) onStartAddingIncome();
-                      else onStartAddingTx();
+                      if (!isLongPressRef.current && !didIncExpSwipeRef.current) {
+                        onOpenDrilldown('expense', null, filters.incExp, incExpPeriodContext);
+                      }
                     }}
-                    aria-label={`${t.common.add} ${t.common.income}`}
-                    className="min-w-0 cursor-pointer rounded-[14px] border-[1.5px] border-dashed border-[#1E9E6A] bg-white p-2.5 text-left transition-colors hover:bg-[#E4F3EA]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E9E6A] dark:border-emerald-500/70 dark:bg-slate-900 dark:hover:bg-emerald-950/30"
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-rose-50/70 dark:hover:bg-slate-800/70"
                   >
-                    <div className="flex items-center gap-1 text-xs font-semibold text-[#5B6B7F] sm:text-[13px] dark:text-slate-400">
-                      <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#1E9E6A] dark:text-emerald-400" />
-                      <span className="truncate">{t.common.income}</span>
-                    </div>
-                    <div className="mt-1 flex items-center gap-1 text-[13px] font-semibold leading-tight text-[#0F6B45] sm:text-sm dark:text-emerald-400">
-                      <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.6]" />
-                      <span className="truncate">{t.common.add}</span>
-                    </div>
-                  </button>
-                )}
-
-                {/* Tile 2: Expense */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isLongPressRef.current && !didIncExpSwipeRef.current) {
-                      onOpenDrilldown('expense', null, filters.incExp, incExpPeriodContext);
-                    }
-                  }}
-                  className="min-w-0 cursor-pointer rounded-[14px] bg-[#F4F7F6] p-2.5 text-left transition-colors hover:bg-[#F5EBEB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D64545] dark:bg-slate-800/70 dark:hover:bg-slate-800"
-                >
-                  <div className="flex items-center gap-1 text-xs font-semibold text-[#5B6B7F] sm:text-[13px] dark:text-slate-400">
-                    <TrendingDown className="h-3.5 w-3.5 shrink-0 text-[#D64545] dark:text-rose-400" />
-                    <span className="truncate">{t.common.expense}</span>
-                  </div>
-                  <div className="font-mono-num mt-1 flex items-baseline gap-0.5 text-[15px] font-bold leading-tight tabular-nums text-[#112A46] sm:text-base dark:text-slate-100">
-                    <span className="shrink-0 text-[11px] font-medium text-[#5B6B7F] sm:text-xs dark:text-slate-400">
-                      {currency}
+                    <span className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-600 dark:text-slate-300">
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full bg-rose-500 dark:bg-rose-400"
+                      />
+                      <span className="truncate">{t.common.expense}</span>
                     </span>
-                    <span className="truncate">{fmtTileVal(incExpSummary.totalExpense)}</span>
-                  </div>
-                </button>
+                    <span className="font-mono-num shrink-0 font-extrabold tabular-nums text-slate-800 dark:text-slate-100">
+                      {formatMoney(incExpSummary.totalExpense, currency)}
+                    </span>
+                  </button>
 
-                {/* Tile 3: Left / Over by (Semantic emphasis tile) */}
-                <div className={`min-w-0 rounded-[14px] p-2.5 text-left ${leftTileTheme}`}>
-                  <div className="flex items-center gap-1 text-xs font-semibold sm:text-[13px]">
-                    {cardState === 'ok' && (
-                      <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.6]" />
-                    )}
-                    {cardState === 'near' && (
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    {cardState === 'over' && (
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span className="truncate">{leftTileLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isLongPressRef.current && !didIncExpSwipeRef.current) {
+                        setQuickBalanceTab('savings');
+                      }
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-0.5 text-left text-[11.5px] transition-colors hover:bg-sky-50/70 dark:hover:bg-slate-800/70"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-slate-500 dark:text-slate-400">
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full bg-sky-500 dark:bg-sky-400"
+                      />
+                      <span className="truncate">{t.dashboard.depositTransfersLabel}</span>
+                    </span>
+                    <span className="font-mono-num shrink-0 text-[12px] font-bold tabular-nums text-slate-600 dark:text-slate-300">
+                      {incExpSummary.depositTransfers > 0
+                        ? `-${formatMoney(incExpSummary.depositTransfers, currency)}`
+                        : formatMoney(0, currency)}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-1 pt-1.5 dark:border-slate-800">
+                    <span
+                      className={`font-bold ${
+                        isOver
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-[#14532d] dark:text-emerald-300'
+                      }`}
+                    >
+                      {isOver ? t.dashboard.overLabel : t.dashboard.leftLabel}
+                    </span>
+                    <span
+                      className={`font-mono-num shrink-0 text-[14px] font-extrabold tabular-nums ${
+                        isOver
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-[#15803d] dark:text-emerald-400'
+                      }`}
+                    >
+                      {formatMoney(isOver ? Math.abs(leftAmount) : leftAmount, currency)}
+                    </span>
                   </div>
-                  {hasIncome ? (
-                    <div className="font-mono-num mt-1 flex items-baseline gap-0.5 text-[17px] font-bold leading-tight tabular-nums sm:text-[19px]">
-                      <span className="shrink-0 text-xs font-medium sm:text-[13px]">
-                        {leftAmount < 0 ? `−${currency}` : currency}
-                      </span>
-                      <span className="truncate">{fmtTileVal(leftAmount)}</span>
-                    </div>
-                  ) : (
-                    <div className="font-mono-num mt-1 text-[17px] font-bold leading-tight text-[#5B6B7F] sm:text-[19px] dark:text-slate-500">
-                      —
-                    </div>
-                  )}
                 </div>
               </div>
 
-              {/* Progress Bar (Red = Expense, Green = Remaining Income) with Today Pace Marker */}
-              {hasIncome ? (
-                <div className="pt-3">
-                  <div className="relative h-2.5 w-full rounded-[5px]">
-                    <div
-                      role="img"
-                      aria-label={`${usedPct}% ${t.dashboard.ofIncomeUsed}`}
-                      className="flex h-2.5 w-full overflow-hidden rounded-[5px] bg-[#E8EDF0] dark:bg-slate-800"
-                    >
-                      {expenseBarPct > 0 && (
-                        <div
-                          className={`h-full bg-[#D64545] transition-all duration-300 dark:bg-rose-500 ${
-                            expenseBarPct < 100
-                              ? 'border-r border-white/80 dark:border-slate-900/80'
-                              : ''
-                          }`}
-                          style={{ width: `${expenseBarPct}%` }}
-                        />
-                      )}
-                      {expenseBarPct < 100 && (
-                        <div className="h-full flex-1 bg-[#1E9E6A] transition-all duration-300 dark:bg-emerald-500" />
-                      )}
-                    </div>
-                    {incExpSummary.todayPct !== null && (
-                      <div
-                        aria-hidden="true"
-                        className="absolute -top-[3px] h-4 w-[2px] rounded-[1px] bg-[#112A46] ring-1 ring-white/80 dark:bg-slate-100 dark:ring-slate-900/80"
-                        style={{ left: `${incExpSummary.todayPct}%` }}
-                      />
-                    )}
-                  </div>
-                  <div className="relative mt-1.5 min-h-[16px] text-[11px] text-[#5B6B7F] dark:text-slate-400">
-                    <span className="block truncate pr-10">
-                      {statusText} · {usedPct}% {t.dashboard.ofIncomeUsed}
-                    </span>
-                    {clampedTodayLabelPct !== null && (
-                      <span
-                        className="absolute top-0 -translate-x-1/2 rounded bg-white px-1 font-medium text-[#112A46] dark:bg-slate-900 dark:text-slate-200"
-                        style={{ left: `${clampedTodayLabelPct}%` }}
-                      >
-                        {t.dashboard.todayLabel}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="pt-2.5">
-                  {hasExpenseOnly && (
-                    <div className="mb-2 h-2.5 w-full overflow-hidden rounded-[5px] bg-[#D64545] dark:bg-rose-500" />
-                  )}
-                  <p className="text-xs text-[#5B6B7F] dark:text-slate-400">
-                    {incExpSummary.isCurrentMonthView
-                      ? t.dashboard.addIncomeHint
-                      : t.dashboard.addPeriodIncomeHint}
-                  </p>
-                </div>
-              )}
-
-              {/* Slim Daily Safe-to-Spend & Period Comparison Footer */}
-              {(incExpSummary.dailyInsight || incExpSummary.expenseCompare) && (
-                <div className="mt-2.5 border-t border-slate-100 pt-2 dark:border-slate-800/80">
-                  <button
-                    type="button"
-                    onTouchStart={(e) => e.stopPropagation()}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isLongPressRef.current || didIncExpSwipeRef.current) return;
-                      setShowIncExpInsightNote((prev) => !prev);
-                    }}
-                    aria-expanded={showIncExpInsightNote}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B]"
-                  >
-                    <span
-                      className={`font-mono-num min-w-0 truncate text-[11px] font-semibold tabular-nums sm:text-xs ${
-                        incExpSummary.dailyInsight?.tone === 'ok'
-                          ? 'text-[#112A46] dark:text-slate-200'
-                          : incExpSummary.dailyInsight?.tone === 'amber'
-                          ? 'text-amber-700 dark:text-amber-400'
-                          : incExpSummary.dailyInsight?.tone === 'over'
-                          ? 'text-[#D64545] dark:text-rose-400'
-                          : 'text-[#5B6B7F] dark:text-slate-400'
-                      }`}
-                    >
-                      {incExpSummary.dailyInsight ? incExpSummary.dailyInsight.text : ''}
-                    </span>
-
-                    {incExpSummary.expenseCompare && (
-                      <span
-                        className={`font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
-                          incExpSummary.expenseCompare.direction === 'down'
-                            ? 'bg-emerald-50 text-[#16845B] dark:bg-emerald-950/50 dark:text-emerald-400'
-                            : incExpSummary.expenseCompare.direction === 'up'
-                            ? 'bg-rose-50 text-[#D64545] dark:bg-rose-950/50 dark:text-rose-400'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
-                      >
-                        {incExpSummary.expenseCompare.text}
-                      </span>
-                    )}
-                  </button>
-
-                  {showIncExpInsightNote && (
-                    <div
+              {/* Zero-income note & + Add Income CTA */}
+              {isZeroIncome && (
+                <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                  <span className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.dashboard.noIncomeAddedNote}
+                  </span>
+                  {!isReadOnly && (
+                    <button
+                      type="button"
                       onTouchStart={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setShowIncExpInsightNote(false);
+                        if (isLongPressRef.current || didIncExpSwipeRef.current) return;
+                        onStartAddingIncome?.();
                       }}
-                      className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500 dark:bg-slate-800/60 dark:text-slate-400"
+                      className="shrink-0 cursor-pointer rounded-xl bg-[#15803d] px-3 py-1.5 text-[11.5px] font-bold text-white shadow-xs transition-colors hover:bg-[#14532d] active:scale-[0.98] dark:bg-emerald-600 dark:hover:bg-emerald-500"
                     >
-                      {incExpSummary.isActivePeriod && (
-                        <span className="font-mono-num tabular-nums">
-                          {t.dashboard.todaySpentPrefix}:{' '}
-                          <strong className="font-semibold text-slate-700 dark:text-slate-200">
-                            {formatMoney(incExpSummary.todayExpense, currency)}
-                          </strong>
-                          {' · '}
-                          {incExpSummary.dailyInsight?.tone === 'amber' &&
-                          incExpSummary.daysAfterToday > 0
-                            ? `${incExpSummary.daysAfterToday} ${
-                                incExpSummary.daysAfterToday === 1
-                                  ? t.dashboard.daysLeftSingular
-                                  : t.dashboard.daysLeftPlural
-                              }`
-                            : `${incExpSummary.daysLeftIncludingToday} ${
-                                incExpSummary.daysLeftIncludingToday === 1
-                                  ? t.dashboard.daysLeftSingular
-                                  : t.dashboard.daysLeftPlural
-                              }`}
-                        </span>
-                      )}
-                      {incExpSummary.expenseCompare && (
-                        <span className="font-mono-num tabular-nums">
-                          {incExpSummary.isActivePeriod ? '· ' : ''}
-                          {incExpSummary.expenseCompare.rangeLabel}:{' '}
-                          <strong className="font-semibold text-slate-700 dark:text-slate-200">
-                            {formatMoney(incExpSummary.expenseCompare.curAmount, currency)}
-                          </strong>
-                          {' vs '}
-                          <strong className="font-semibold text-slate-700 dark:text-slate-200">
-                            {formatMoney(incExpSummary.expenseCompare.prevAmount, currency)}
-                          </strong>
-                        </span>
-                      )}
-                    </div>
+                      {t.dashboard.nudgeAddIncomeBtn}
+                    </button>
                   )}
                 </div>
               )}
@@ -2555,57 +2558,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         );
 
       case 'budgetGoals': {
-        const hasBudgets = budgetSummary.sortedGoals.length > 0;
-        const hasSavings = savingSummary.items.length > 0;
+        const collapsedRowLimit = Math.min(
+          3,
+          Math.max(1, Math.min(savingSummary.items.length, budgetSummary.sortedGoals.length))
+        );
+        const visibleSavingItems = showAllGoals
+          ? savingSummary.items
+          : savingSummary.items.slice(0, collapsedRowLimit);
+        const visibleBudgetItems = showAllBudgets
+          ? budgetSummary.sortedGoals
+          : budgetSummary.sortedGoals.slice(0, collapsedRowLimit);
 
-        const budgetOverCount = budgetSummary.sortedGoals.filter((g) => g.pct > 100).length;
-        const totalOverAmount = Math.max(0, budgetSummary.totalSpent - budgetSummary.totalLimit);
-        const totalLeftAmount = Math.max(0, budgetSummary.totalLimit - budgetSummary.totalSpent);
-        const isTotalOver = budgetSummary.totalSpent > budgetSummary.totalLimit;
-        const budgetIsOver = isTotalOver || budgetOverCount > 0;
-        const budgetIsNear = !budgetIsOver && budgetSummary.totalPct >= 80;
-        const budgetRoundedPct = Math.round(budgetSummary.totalPct);
-
-        const primarySavingItem = savingSummary.items[0] || null;
-        const savingRemaining = Math.max(0, savingSummary.totalTarget - savingSummary.totalSaved);
-        const savingRoundedPct = Math.round(savingSummary.totalPct);
-        const suggestedSavingName = savingsList[0] || 'Emergency Fund';
-
-        const budgetBarColor = budgetIsOver
-          ? 'bg-[#e11d48] dark:bg-rose-500'
-          : budgetIsNear
-          ? 'bg-amber-500 dark:bg-amber-400'
-          : 'bg-[#15803d] dark:bg-emerald-500';
-
-        const savingBarColor = 'bg-[#15803d] dark:bg-emerald-500';
-
-        const openOverview = (tab: 'budget' | 'saving') => {
-          if (onOpenGoalsOverview) {
-            onOpenGoalsOverview(tab);
-          } else if (tab === 'budget') {
-            onOpenBudgetGoalsModal();
-          } else {
-            onOpenSavingGoalsModal();
-          }
-        };
-
-        const budgetBarWidth = budgetBarRevealed
-          ? Math.min(100, Math.max(0, budgetSummary.totalPct))
-          : 0;
-        const savingBarWidth = savingBarRevealed
-          ? Math.min(100, Math.max(0, savingSummary.totalPct))
-          : 0;
-
-        const savingRemainingText =
-          savingRemaining > 0
-            ? [
-                t.dashboard.goalRemainingPrefix,
-                formatMoney(savingRemaining, currency),
-                t.dashboard.goalRemainingSuffix,
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : t.dashboard.goalReachedFootnote;
+        const overallBudgetLeft = budgetSummary.totalLimit - budgetSummary.totalSpent;
 
         const savingCardEntryClass = goalsCardsSettled
           ? ''
@@ -2620,283 +2584,252 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         return (
           <div key="budgetGoals" ref={goalsCardRef}>
-            {/* Side-by-Side 2-Column Overview: Savings Goal | Monthly Budget */}
-            <div className="grid grid-cols-2 gap-3">
-              {/* Card 1: Savings Goal */}
-              {hasSavings ? (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openOverview('saving')}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      openOverview('saving');
-                    }
-                  }}
-                  className={`${savingCardEntryClass} flex min-w-0 cursor-pointer flex-col justify-between rounded-[18px] border border-slate-200 bg-white p-3.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.03)] transition-all duration-150 hover:border-slate-300 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700`}
-                >
-                  <div>
-                    {/* Header: Icon + Goal Title + Quick + Add */}
-                    <div className="mb-2.5 flex items-center justify-between gap-1.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[#dcfce7] text-[#15803d] dark:bg-emerald-950/75 dark:text-emerald-400">
-                          <PiggyBank className="h-[15px] w-[15px]" strokeWidth={2.2} />
-                        </span>
-                        <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-slate-100">
-                          {savingSummary.items.length === 1 && primarySavingItem
-                            ? primarySavingItem.goal.title
-                            : t.dashboard.savingsShort}
-                        </h3>
-                      </div>
+            {/* Side-by-Side Symmetric 2-Column Cards: Savings | Budget */}
+            <div className="grid grid-cols-2 items-stretch gap-2.5 sm:gap-3">
+              {/* Left Card: Savings Goals */}
+              <div
+                className={`${savingCardEntryClass} flex min-w-0 flex-col rounded-[22px] border border-emerald-900/10 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900`}
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#dcfce7] text-[#15803d] dark:bg-emerald-950/75 dark:text-emerald-400">
+                      <PiggyBank className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    </span>
+                    <h3 className="truncate text-[13.5px] font-extrabold text-slate-900 dark:text-slate-100">
+                      {t.dashboard.savingsShort}
+                    </h3>
+                  </div>
 
-                      {!isReadOnly && (
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSavingGoalsModal()}
+                      className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg border border-emerald-200 bg-[#F4FAF6] px-2.5 py-1 text-[11px] font-bold text-[#14532d] transition-all hover:bg-emerald-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950"
+                    >
+                      {t.dashboard.setBtnShort}
+                    </button>
+                  )}
+                </div>
+
+                <p className="mb-2 truncate text-[10px] text-slate-400 dark:text-slate-500">
+                  {t.dashboard.tapGoalToSaveHint}
+                </p>
+
+                {/* Interactive Goal Rows (Unfulfilled goals sorted by largest target first) */}
+                <div className="flex-1 space-y-2">
+                  {savingSummary.items.length === 0 ? (
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => onOpenSavingGoalsModal()}
+                      className="flex h-full min-h-[72px] w-full cursor-pointer items-center justify-center rounded-xl border border-dashed border-emerald-200/90 bg-[#F4FAF6] p-3 text-center text-[11px] font-medium text-slate-500 transition-colors hover:bg-emerald-50 disabled:cursor-default dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400"
+                    >
+                      {t.dashboard.noGoalsTapSet}
+                    </button>
+                  ) : (
+                    visibleSavingItems.map(({ goal, progress, isFulfilled }) => {
+                      const saved = Math.max(0, progress.savedAmount);
+                      const pct =
+                        goal.targetAmount > 0
+                          ? Math.min(100, Math.round((saved / goal.targetAmount) * 100))
+                          : 0;
+                      const left = Math.max(0, goal.targetAmount - saved);
+                      const barWidth = savingBarRevealed ? pct : 0;
+
+                      return (
                         <button
+                          key={goal.id}
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
+                          onClick={() => {
+                            if (isReadOnly) {
+                              if (onOpenGoalsOverview) onOpenGoalsOverview('saving');
+                              return;
+                            }
                             if (onQuickAddSaving) {
-                              onQuickAddSaving(
-                                primarySavingItem?.goal.account || savingsList[0],
-                                primarySavingItem?.goal.title
-                              );
+                              onQuickAddSaving(goal.account || savingsList[0], goal.title);
                             } else {
-                              onOpenSavingGoalsModal();
+                              onOpenSavingGoalsModal(goal);
                             }
                           }}
-                          className="shrink-0 cursor-pointer whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-[#15803d] transition-colors hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-400 dark:hover:bg-emerald-950"
+                          className="group w-full cursor-pointer rounded-xl border border-emerald-900/5 bg-[#F4FAF6] p-2 text-left transition-all hover:border-emerald-300 hover:bg-emerald-100/70 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-emerald-700/70 dark:hover:bg-emerald-950/30"
                         >
-                          + {t.dashboard.quickAddShort}
+                          <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                            <span className="truncate group-hover:text-[#14532d] dark:group-hover:text-emerald-300">
+                              {goal.title}
+                            </span>
+                            <span className="font-mono-num shrink-0 text-[10px] tabular-nums text-[#15803d] dark:text-emerald-400">
+                              {isFulfilled ? t.dashboard.goalDoneShort : `${pct}%`}
+                            </span>
+                          </div>
+                          <div className="my-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                            <div
+                              className={`${
+                                savingBarRevealed ? 'goal-bar-fill' : 'transition-none'
+                              } h-full rounded-full bg-[#15803d] dark:bg-emerald-500`}
+                              style={{ width: `${barWidth}%` }}
+                            />
+                          </div>
+                          <div className="font-mono-num flex items-center justify-between gap-1 text-[10px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                            <span className="truncate">{formatMoney(saved, currency)}</span>
+                            <span className="shrink-0">
+                              {isFulfilled
+                                ? formatMoney(goal.targetAmount, currency)
+                                : `${t.dashboard.leftLabel} ${formatMoney(left, currency)}`}
+                            </span>
+                          </div>
                         </button>
-                      )}
-                    </div>
-
-                    {/* Amount + Percentage */}
-                    <div className="mt-0.5 flex items-baseline justify-between gap-1">
-                      <span className="font-mono-num truncate text-[16px] font-bold tracking-tight text-slate-900 tabular-nums dark:text-slate-100">
-                        {formatMoney(savingSummary.totalSaved, currency)}
-                      </span>
-                      <span className="font-mono-num shrink-0 text-[11px] font-bold text-[#15803d] tabular-nums dark:text-emerald-400">
-                        {savingRoundedPct}%
-                      </span>
-                    </div>
-
-                    <div className="font-mono-num mt-0.5 truncate text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
-                      {t.dashboard.goalTargetPrefix} {formatMoney(savingSummary.totalTarget, currency)}
-                    </div>
-                  </div>
-
-                  {/* Progress Track + Footnote */}
-                  <div className="mt-3">
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                      <div
-                        className={`${
-                          savingBarRevealed ? 'goal-bar-fill' : 'transition-none'
-                        } h-full rounded-full ${savingBarColor}`}
-                        style={{ width: `${savingBarWidth}%` }}
-                      />
-                    </div>
-                    <div
-                      className={`mt-1.5 truncate text-[10.5px] ${
-                        savingRemaining <= 0
-                          ? 'font-semibold text-[#15803d] dark:text-emerald-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {savingRemainingText}
-                    </div>
-                  </div>
+                      );
+                    })
+                  )}
                 </div>
-              ) : (
-                <div
-                  className={`${savingCardEntryClass} flex min-w-0 flex-col justify-between rounded-[18px] border border-[#bbf7d0] bg-gradient-to-b from-[#f0fdf4] via-white to-white p-3.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.03)] dark:border-emerald-800/70 dark:from-emerald-950/35 dark:via-slate-900 dark:to-slate-900`}
-                >
-                  <div>
-                    <div className="mb-2.5 flex items-center gap-1.5">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[#dcfce7] text-[#15803d] dark:bg-emerald-950/75 dark:text-emerald-400">
-                        <PiggyBank className="h-4 w-4" strokeWidth={2.2} />
-                      </span>
-                      <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-slate-100">
-                        {t.dashboard.savingsShort}
-                      </h3>
-                    </div>
-                    <p className="mb-3 text-[11.5px] leading-[1.45] text-slate-500 dark:text-slate-400">
-                      {t.dashboard.setSavingTargetsHint}
-                    </p>
-                  </div>
 
-                  <div className="flex flex-col gap-1.5">
-                    {!isReadOnly && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenSavingGoalsModal(undefined, {
-                            title: suggestedSavingName,
-                            account: suggestedSavingName,
-                          })
-                        }
-                        className="flex w-full cursor-pointer items-center justify-between gap-1 rounded-[9px] border border-[#bbf7d0] bg-white px-2 py-1.5 text-left text-[11px] font-bold text-[#166534] transition-colors hover:border-[#15803d] hover:text-[#15803d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-800/70 dark:bg-slate-950/60 dark:text-emerald-300 dark:hover:border-emerald-500"
-                      >
-                        <span className="truncate">{suggestedSavingName}</span>
-                        <span aria-hidden="true" className="shrink-0">
-                          →
-                        </span>
-                      </button>
-                    )}
+                {/* Footer Summary + View all / Less */}
+                <div className="mt-2.5 flex items-center justify-between gap-1 border-t border-dashed border-slate-100 pt-2 text-[10.5px] font-bold text-[#15803d] dark:border-slate-800 dark:text-emerald-400">
+                  <span className="font-mono-num truncate tabular-nums">
+                    {t.dashboard.monthlySavedShort}: {formatMoney(currentMonthSavedTotal, currency)}
+                  </span>
+                  {savingSummary.items.length > collapsedRowLimit && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isReadOnly) openOverview('saving');
-                        else onOpenSavingGoalsModal();
-                      }}
-                      className="inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded-[10px] bg-[#15803d] px-2.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#166534] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                      onClick={() => setShowAllGoals((prev) => !prev)}
+                      className="ml-1 shrink-0 cursor-pointer whitespace-nowrap hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d]"
                     >
-                      <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.6]" />
-                      <span className="truncate">{t.dashboard.addGoalShort}</span>
+                      {showAllGoals ? t.dashboard.showLessShort : t.dashboard.viewAllShort}
                     </button>
-                  </div>
+                  )}
                 </div>
-              )}
+              </div>
 
-              {/* Card 2: Monthly Budget */}
-              {hasBudgets ? (
-                <button
-                  type="button"
-                  onClick={() => openOverview('budget')}
-                  className={`${budgetCardEntryClass} flex min-w-0 cursor-pointer flex-col justify-between rounded-[18px] border p-3.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.03)] transition-all duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] ${
-                    budgetIsOver
-                      ? 'border-[#fecdd3] bg-gradient-to-b from-[#fff1f2] via-white to-white hover:border-rose-300 dark:border-rose-800/70 dark:from-rose-950/40 dark:via-slate-900 dark:to-slate-900 dark:hover:border-rose-700'
-                      : budgetIsNear
-                      ? 'border-amber-200 bg-gradient-to-b from-amber-50/75 via-white to-white hover:border-amber-300 dark:border-amber-800/70 dark:from-amber-950/30 dark:via-slate-900 dark:to-slate-900 dark:hover:border-amber-700'
-                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
-                  }`}
-                >
-                  <div className="w-full">
-                    {/* Header: Icon + Budget Title + Status Badge */}
-                    <div className="mb-2.5 flex items-center justify-between gap-1.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] ${
-                            budgetIsOver
-                              ? 'bg-[#ffe4e6] text-[#e11d48] dark:bg-rose-950/80 dark:text-rose-400'
-                              : budgetIsNear
-                              ? 'bg-amber-100 text-amber-600 dark:bg-amber-950/80 dark:text-amber-400'
-                              : 'bg-sky-50 text-sky-600 dark:bg-sky-950/75 dark:text-sky-400'
+              {/* Right Card: Monthly Budget */}
+              <div
+                id="budget-card-section"
+                className={`${budgetCardEntryClass} flex min-w-0 flex-col rounded-[22px] border border-emerald-900/10 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900`}
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#dcfce7] text-[#15803d] dark:bg-emerald-950/75 dark:text-emerald-400">
+                      <Target className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    </span>
+                    <h3 className="truncate text-[13.5px] font-extrabold text-slate-900 dark:text-slate-100">
+                      {t.dashboard.budgetCompactTitle}
+                    </h3>
+                  </div>
+
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenBudgetGoalsModal()}
+                      className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg border border-emerald-200 bg-[#F4FAF6] px-2.5 py-1 text-[11px] font-bold text-[#14532d] transition-all hover:bg-emerald-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950"
+                    >
+                      {t.dashboard.setBtnShort}
+                    </button>
+                  )}
+                </div>
+
+                <p className="mb-2 truncate text-[10px] text-slate-400 dark:text-slate-500">
+                  {t.dashboard.tapRowToAddExpenseHint}
+                </p>
+
+                {/* Interactive Budget Rows (Over-budget categories sorted first) */}
+                <div className="flex-1 space-y-2">
+                  {budgetSummary.sortedGoals.length === 0 ? (
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => onOpenBudgetGoalsModal()}
+                      className="flex h-full min-h-[72px] w-full cursor-pointer items-center justify-center rounded-xl border border-dashed border-emerald-200/90 bg-[#F4FAF6] p-3 text-center text-[11px] font-medium text-slate-500 transition-colors hover:bg-emerald-50 disabled:cursor-default dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400"
+                    >
+                      {t.dashboard.noBudgetsTapSet}
+                    </button>
+                  ) : (
+                    visibleBudgetItems.map(({ goal, spent, pct, isOver }) => {
+                      const clampedPct = Math.min(100, Math.max(0, Math.round(pct)));
+                      const diff = goal.monthlyLimit - spent;
+                      const barWidth = budgetBarRevealed ? clampedPct : 0;
+
+                      return (
+                        <button
+                          key={goal.id}
+                          type="button"
+                          onClick={() => {
+                            if (isReadOnly) {
+                              if (onOpenGoalsOverview) onOpenGoalsOverview('budget');
+                              return;
+                            }
+                            if (onStartAddingExpense) {
+                              onStartAddingExpense(goal.category);
+                            } else {
+                              onStartAddingTx();
+                            }
+                          }}
+                          className={`group w-full cursor-pointer rounded-xl border p-2 text-left transition-all active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] ${
+                            isOver
+                              ? 'border-rose-200/80 bg-rose-50/70 hover:bg-rose-100/60 dark:border-rose-900/60 dark:bg-rose-950/30 dark:hover:bg-rose-950/50'
+                              : 'border-emerald-900/5 bg-[#F4FAF6] hover:border-emerald-300 hover:bg-emerald-100/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-emerald-700/70 dark:hover:bg-emerald-950/30'
                           }`}
                         >
-                          <Target className="h-[15px] w-[15px]" strokeWidth={2.2} />
-                        </span>
-                        <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-slate-100">
-                          {t.dashboard.budgetCompactTitle}
-                        </h3>
-                      </div>
+                          <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                            <span className="truncate group-hover:text-[#14532d] dark:group-hover:text-emerald-300">
+                              {goal.category}
+                            </span>
+                            <span
+                              className={`font-mono-num shrink-0 text-[10px] tabular-nums ${
+                                isOver
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {isOver
+                                ? `${t.dashboard.budgetOverBadge} ${formatMoney(Math.abs(diff), currency)}`
+                                : `${formatMoney(diff, currency)} ${t.dashboard.budgetLeftSub}`}
+                            </span>
+                          </div>
+                          <div className="my-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                            <div
+                              className={`${
+                                budgetBarRevealed ? 'goal-bar-fill' : 'transition-none'
+                              } h-full rounded-full ${
+                                isOver
+                                  ? 'bg-rose-500 dark:bg-rose-500'
+                                  : 'bg-[#15803d] dark:bg-emerald-500'
+                              }`}
+                              style={{ width: `${barWidth}%` }}
+                            />
+                          </div>
+                          <div className="font-mono-num flex items-center justify-between gap-1 text-[10px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                            <span className="truncate">{formatMoney(spent, currency)}</span>
+                            <span className="shrink-0">/{formatMoney(goal.monthlyLimit, currency)}</span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
 
-                      <span
-                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          budgetIsOver
-                            ? 'bg-[#ffe4e6] text-[#e11d48] dark:bg-rose-950/80 dark:text-rose-400'
-                            : budgetIsNear
-                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-400'
-                            : 'bg-[#dcfce7] text-[#166534] dark:bg-emerald-950/80 dark:text-emerald-400'
-                        }`}
-                      >
-                        {budgetIsOver
-                          ? t.dashboard.budgetOverBadge
-                          : budgetIsNear
-                          ? t.dashboard.budgetNearBadge
-                          : t.dashboard.budgetSafeBadge}
-                      </span>
-                    </div>
-
-                    {/* Primary Amount + Sub-label */}
-                    <div className="mt-0.5 flex items-baseline justify-between gap-1">
-                      <span
-                        className={`font-mono-num truncate text-[16px] font-bold tracking-tight tabular-nums ${
-                          isTotalOver
-                            ? 'text-[#e11d48] dark:text-rose-400'
-                            : 'text-slate-900 dark:text-slate-100'
-                        }`}
-                      >
-                        {formatMoney(isTotalOver ? totalOverAmount : totalLeftAmount, currency)}
-                      </span>
-                      <span className="shrink-0 whitespace-nowrap text-[10.5px] text-slate-500 dark:text-slate-400">
-                        {isTotalOver ? t.dashboard.budgetOverSub : t.dashboard.budgetLeftSub}
-                      </span>
-                    </div>
-
-                    <div className="font-mono-num mt-0.5 truncate text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
-                      {formatMoney(budgetSummary.totalSpent, currency)} /{' '}
-                      {formatMoney(budgetSummary.totalLimit, currency)}
-                    </div>
-                  </div>
-
-                  {/* Progress Track + Footnote */}
-                  <div className="mt-3 w-full">
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                      <div
-                        className={`${
-                          budgetBarRevealed ? 'goal-bar-fill' : 'transition-none'
-                        } h-full rounded-full ${budgetBarColor}`}
-                        style={{ width: `${budgetBarWidth}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 truncate text-[10.5px] text-slate-500 dark:text-slate-400">
-                      {isTotalOver
-                        ? t.dashboard.budgetExceededFootnote
-                        : budgetOverCount > 0
-                        ? `${budgetOverCount} ${t.dashboard.overLimitCount}`
-                        : `${budgetRoundedPct}% ${t.dashboard.budgetUsedLabel}`}
-                    </div>
-                  </div>
-                </button>
-              ) : (
-                <div
-                  className={`${budgetCardEntryClass} flex min-w-0 flex-col justify-between rounded-[18px] border border-slate-200 bg-gradient-to-b from-slate-50 via-white to-white p-3.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:from-slate-800/50 dark:via-slate-900 dark:to-slate-900`}
-                >
-                  <div>
-                    <div className="mb-2.5 flex items-center gap-1.5">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[#ffe4e6] text-[#e11d48] dark:bg-rose-950/75 dark:text-rose-400">
-                        <Target className="h-4 w-4" strokeWidth={2.2} />
-                      </span>
-                      <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-slate-100">
-                        {t.dashboard.budgetShort}
-                      </h3>
-                    </div>
-                    <p className="mb-3 text-[11.5px] leading-[1.45] text-slate-500 dark:text-slate-400">
-                      {t.dashboard.trackMonthlyLimitsHint}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    {!isReadOnly && (
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {[20000, 30000].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => onOpenBudgetGoalsModal(undefined, preset)}
-                            className="font-mono-num cursor-pointer rounded-[9px] border border-slate-200 bg-white px-2 py-1.5 text-center text-[11px] font-bold text-slate-900 transition-colors hover:border-[#15803d] hover:text-[#15803d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100 dark:hover:border-emerald-500 dark:hover:text-emerald-400"
-                          >
-                            {currency}
-                            {preset / 1000}k
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                {/* Footer Summary + View all / Less */}
+                <div className="mt-2.5 flex items-center justify-between gap-1 border-t border-dashed border-slate-100 pt-2 text-[10.5px] font-bold text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                  <span
+                    className={`font-mono-num truncate tabular-nums ${
+                      overallBudgetLeft < 0 ? 'text-rose-600 dark:text-rose-400' : ''
+                    }`}
+                  >
+                    {budgetSummary.sortedGoals.length === 0
+                      ? `${t.dashboard.leftLabel} ${formatMoney(0, currency)}`
+                      : overallBudgetLeft < 0
+                      ? `${t.dashboard.budgetOverBadge} ${formatMoney(Math.abs(overallBudgetLeft), currency)}`
+                      : `${t.dashboard.leftLabel} ${formatMoney(overallBudgetLeft, currency)}`}
+                  </span>
+                  {budgetSummary.sortedGoals.length > collapsedRowLimit && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isReadOnly) openOverview('budget');
-                        else onOpenBudgetGoalsModal();
-                      }}
-                      className="inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded-[10px] bg-slate-800 px-2.5 py-2 text-xs font-bold text-white transition-colors hover:bg-slate-900 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                      onClick={() => setShowAllBudgets((prev) => !prev)}
+                      className="ml-1 shrink-0 cursor-pointer whitespace-nowrap text-[#15803d] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:text-emerald-400"
                     >
-                      <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.6]" />
-                      <span className="truncate">{t.dashboard.setBudgetShort}</span>
+                      {showAllBudgets ? t.dashboard.showLessShort : t.dashboard.viewAllShort}
                     </button>
-                  </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           </div>
         );
@@ -3093,7 +3026,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       onEnteredView={() => setPieRevealed(true)}
                     />
 
-                    <div className="w-full min-w-0 flex-1 space-y-1.5">
+                    <div className="w-full min-w-0 flex-1 space-y-2">
                       {(pieLegendExpanded ? activeItems : activeItems.slice(0, 6)).map(
                         ([cat, amount], idx) => {
                           const catStyle = getCategoryStyle(categoryStyles, styleKind, cat);
@@ -3110,10 +3043,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                 if (didPieSwipeRef.current || isLongPressRef.current) return;
                                 openCategoryDrilldown(pieView, cat);
                               }}
-                              className={`group flex min-h-[44px] w-full cursor-pointer flex-col justify-center gap-1 rounded-xl px-2.5 py-1.5 text-left text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
+                              className={`group flex min-h-[44px] w-full cursor-pointer flex-col justify-center gap-1 rounded-xl border px-3 py-2 text-left text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
                                 isHighlighted
-                                  ? 'bg-white/95 shadow-xs ring-1 ring-slate-200/80 dark:bg-slate-800/95 dark:ring-slate-700'
-                                  : 'hover:bg-white/65 dark:hover:bg-slate-800/50'
+                                  ? 'border-slate-300 bg-white/95 shadow-xs dark:border-slate-700 dark:bg-slate-800/95'
+                                  : 'border-slate-200/85 bg-white/75 hover:border-slate-300/90 hover:bg-white dark:border-slate-800/90 dark:bg-slate-900/65 dark:hover:border-slate-700 dark:hover:bg-slate-800/65'
                               }`}
                             >
                               <div className="flex w-full items-center justify-between gap-2">
@@ -3338,8 +3271,228 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
   };
 
+  const renderPriorityNudgePanel = () => {
+    if (!showPriorityNudgeCard) return null;
+
+    const hasOverBudget = budgetSummary.sortedGoals.some((g) => g.isOver);
+    const hasGoals = savingGoals.length > 0;
+    const hasBudgets = budgetGoals.length > 0;
+
+    let priority: 1 | 2 | 3 | 4 = 4;
+    if (todayExpensesCount === 0) priority = 1;
+    else if (!hasGoals || !hasBudgets) priority = 2;
+    else if (currentMonthSavedTotal <= 0 || hasOverBudget) priority = 3;
+    else priority = 4;
+
+    let tagText = t.dashboard.nudgeP4Tag;
+    let tagPillClass =
+      'border-emerald-200 bg-white text-[#15803d] dark:border-emerald-800/70 dark:bg-slate-900 dark:text-emerald-300';
+    let innerPanelClass =
+      'border-emerald-200/80 bg-[#F4FAF6] dark:border-emerald-900/50 dark:bg-emerald-950/30';
+    let countdownBarClass = 'bg-[#15803d]/35 dark:bg-emerald-400/40';
+    let headline = t.dashboard.nudgeP4Head;
+    let desc = t.dashboard.nudgeP4Desc;
+    let actionContent: React.ReactNode = (
+      <div className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#15803d] dark:text-emerald-400">
+        <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.6]" />
+        <span>{t.dashboard.nudgeP4Foot}</span>
+      </div>
+    );
+
+    if (priority === 1) {
+      tagText = t.dashboard.nudgeP1Tag;
+      headline = t.dashboard.nudgeP1Head;
+      desc = t.dashboard.nudgeP1Desc;
+      actionContent = !isReadOnly ? (
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              hasAutoCollapsedLaunchNudge = true;
+              setIsNudgeAutoTimerActive(false);
+              if (onStartAddingIncome) onStartAddingIncome();
+              else onStartAddingTx();
+            }}
+            className="min-h-[38px] cursor-pointer rounded-[13px] border border-emerald-200/90 bg-white px-3 py-1.5 text-[12.5px] font-bold text-[#14532d] shadow-[0_1px_2px_rgba(15,23,42,0.02)] transition-colors hover:bg-emerald-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-800/70 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+          >
+            {t.dashboard.nudgeAddIncomeBtn}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              hasAutoCollapsedLaunchNudge = true;
+              setIsNudgeAutoTimerActive(false);
+              if (onStartAddingExpense) onStartAddingExpense();
+              else onStartAddingTx();
+            }}
+            className="min-h-[38px] cursor-pointer rounded-[13px] bg-[#15803d] px-3 py-1.5 text-[12.5px] font-bold text-white shadow-xs transition-colors hover:bg-[#14532d] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          >
+            {t.dashboard.nudgeAddExpenseBtn}
+          </button>
+        </div>
+      ) : null;
+    } else if (priority === 2) {
+      const missingGoal = !hasGoals;
+      tagText = t.dashboard.nudgeP2Tag;
+      headline = missingGoal ? t.dashboard.nudgeP2GoalHead : t.dashboard.nudgeP2BudgetHead;
+      desc = missingGoal ? t.dashboard.nudgeP2GoalDesc : t.dashboard.nudgeP2BudgetDesc;
+      actionContent = !isReadOnly ? (
+        <button
+          type="button"
+          onClick={() => {
+            hasAutoCollapsedLaunchNudge = true;
+            setIsNudgeAutoTimerActive(false);
+            if (missingGoal) onOpenSavingGoalsModal();
+            else onOpenBudgetGoalsModal();
+          }}
+          className="min-h-[38px] w-full cursor-pointer rounded-[13px] bg-[#15803d] px-4 py-1.5 text-[12.5px] font-bold text-white shadow-xs transition-colors hover:bg-[#14532d] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+        >
+          {missingGoal ? t.dashboard.nudgeCreateGoalBtn : t.dashboard.nudgeSetBudgetBtn}
+        </button>
+      ) : null;
+    } else if (priority === 3) {
+      const showZeroSaving = currentMonthSavedTotal <= 0;
+      tagText = showZeroSaving ? t.dashboard.nudgeP3Tag : t.dashboard.nudgeP3OverTag;
+      if (!showZeroSaving) {
+        tagPillClass =
+          'border-amber-200 bg-white text-amber-700 dark:border-amber-800/70 dark:bg-slate-900 dark:text-amber-300';
+        innerPanelClass =
+          'border-amber-200/90 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/30';
+        countdownBarClass = 'bg-amber-600/35 dark:bg-amber-400/40';
+      }
+      headline = showZeroSaving ? t.dashboard.nudgeP3SaveHead : t.dashboard.nudgeP3OverHead;
+      desc = showZeroSaving ? t.dashboard.nudgeP3SaveDesc : t.dashboard.nudgeP3OverDesc;
+      const topGoal = savingSummary.items[0]?.goal;
+      actionContent = showZeroSaving ? (
+        !isReadOnly ? (
+          <button
+            type="button"
+            onClick={() => {
+              hasAutoCollapsedLaunchNudge = true;
+              setIsNudgeAutoTimerActive(false);
+              if (onQuickAddSaving) {
+                onQuickAddSaving(topGoal?.account || savingsList[0], topGoal?.title);
+              } else {
+                onOpenSavingGoalsModal();
+              }
+            }}
+            className="min-h-[38px] w-full cursor-pointer rounded-[13px] bg-[#15803d] px-4 py-1.5 text-[12.5px] font-bold text-white shadow-xs transition-colors hover:bg-[#14532d] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          >
+            {t.dashboard.nudgeAddSavingBtn}
+          </button>
+        ) : null
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            hasAutoCollapsedLaunchNudge = true;
+            setIsNudgeAutoTimerActive(false);
+            const el = document.getElementById('budget-card-section');
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            } else if (onOpenGoalsOverview) {
+              onOpenGoalsOverview('budget');
+            }
+          }}
+          className="min-h-[38px] w-full cursor-pointer rounded-[13px] bg-amber-700 px-4 py-1.5 text-[12.5px] font-bold text-white shadow-xs transition-colors hover:bg-amber-800 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 dark:bg-amber-600 dark:hover:bg-amber-500"
+        >
+          {t.dashboard.nudgeViewBudgetBtn}
+        </button>
+      );
+    }
+
+    return (
+      <div
+        aria-hidden={!isNudgeExpanded}
+        className={`grid transition-[grid-template-rows,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isNudgeExpanded ? 'grid-rows-[1fr] opacity-100' : 'pointer-events-none grid-rows-[0fr] opacity-0'
+        }`}
+      >
+        <div className="overflow-hidden">
+          <div
+            aria-label={headline}
+            onMouseEnter={() => {
+              if (isNudgeAutoTimerActive) setIsNudgePaused(true);
+            }}
+            onMouseLeave={() => {
+              if (isNudgeAutoTimerActive) setIsNudgePaused(false);
+            }}
+            onTouchStart={() => {
+              if (isNudgeAutoTimerActive) {
+                hasAutoCollapsedLaunchNudge = true;
+                setIsNudgeAutoTimerActive(false);
+              }
+            }}
+            className={`relative mt-3 overflow-hidden rounded-[18px] border p-3 ${innerPanelClass}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${tagPillClass}`}
+              >
+                {tagText}
+              </span>
+              <h2 className="min-w-0 truncate text-right text-[13.5px] font-extrabold leading-snug text-slate-900 dark:text-slate-100">
+                {headline}
+              </h2>
+            </div>
+            <p className="mt-1.5 text-[12px] font-medium leading-snug text-slate-600 dark:text-slate-300">
+              {desc}
+            </p>
+            {actionContent && <div className="mt-2.5">{actionContent}</div>}
+            {isNudgeAutoTimerActive && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] overflow-hidden bg-transparent"
+              >
+                <div
+                  className={`nudge-countdown-bar h-full w-full ${countdownBarClass}`}
+                  style={{ animationPlayState: isNudgePaused ? 'paused' : 'running' }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5">
+    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 sm:space-y-5">
+      {/* Unified Compact Greeting + Auto-Collapsing Priority Nudge Card */}
+      <section className="rounded-[24px] border border-emerald-900/10 bg-white px-4 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-[19px] font-extrabold leading-tight tracking-tight text-[#14532d] sm:text-[21px] dark:text-emerald-300">
+              {greetingHeadline}
+            </h1>
+            <p className="mt-0.5 text-[12px] font-medium text-slate-500 dark:text-slate-400">
+              {t.dashboard.greetingSubtitle}
+            </p>
+          </div>
+          {showPriorityNudgeCard && (
+            <button
+              type="button"
+              aria-expanded={isNudgeExpanded}
+              aria-label={t.dashboard.showPriorityNudgeLabel}
+              onClick={() => {
+                hasAutoCollapsedLaunchNudge = true;
+                setIsNudgeAutoTimerActive(false);
+                setIsNudgePaused(false);
+                setIsNudgeExpanded((prev) => !prev);
+              }}
+              className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-emerald-900/10 bg-[#F4FAF6] text-[#15803d] transition-colors hover:bg-emerald-100/80 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-900/50 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950"
+            >
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-300 ${
+                  isNudgeExpanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          )}
+        </div>
+        {renderPriorityNudgePanel()}
+      </section>
+
       {gridOrder.map((key, idx) => {
         const content = renderSection(key);
         if (!content) return null;
@@ -3527,7 +3680,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       {t.dashboard.quickNoWallets}
                     </p>
                   ) : (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       {wallets.map((w) => {
                         const style = getCategoryStyle(categoryStyles, 'wal', w);
                         const bal = walletBalances[w] || 0;
@@ -3540,7 +3693,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                               setQuickBalanceTab(null);
                               onOpenDrilldown('wallet', w, 'all');
                             }}
-                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-[#16845B]/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-emerald-700/60 dark:hover:bg-slate-800/70"
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-[#16845B]/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-emerald-700/60 dark:hover:bg-slate-800/70"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <CategoryIconBadge style={style} size="sm" />
@@ -3600,7 +3753,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       {t.dashboard.quickNoSavings}
                     </p>
                   ) : (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       {savingsList.map((s) => {
                         const style = getCategoryStyle(categoryStyles, 'sav', s);
                         const bal = walletBalances[s] || 0;
@@ -3613,7 +3766,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                               setQuickBalanceTab(null);
                               onOpenDrilldown('savings', s, 'all');
                             }}
-                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-[#16845B]/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-emerald-700/60 dark:hover:bg-slate-800/70"
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-[#16845B]/45 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-emerald-700/60 dark:hover:bg-slate-800/70"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
                               <CategoryIconBadge style={style} size="sm" />
@@ -3701,7 +3854,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         {isLendView ? t.modals.noActiveLent : t.modals.noActiveBorrowed}
                       </p>
                     ) : (
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      <div className="space-y-2">
                         {focusedItems.map((group) => (
                           <button
                             key={`${group.type}-${group.personKey}`}
@@ -3711,7 +3864,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                               setQuickBalanceTab(null);
                               onInspectDebt(group.representativeTx);
                             }}
-                            className="flex w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-3 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-slate-700 dark:hover:bg-slate-800/60"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex min-w-0 items-center gap-1.5">

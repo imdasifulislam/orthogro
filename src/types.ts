@@ -93,6 +93,8 @@ export interface BazarMemoItem {
   checked?: boolean;
 }
 
+export type BazarMemoCalcMode = 'items' | 'cash_count';
+
 export interface BazarMemo {
   id: string;
   ownerId?: string;
@@ -103,6 +105,9 @@ export interface BazarMemo {
   note?: string;
   items: BazarMemoItem[];
   total: number;
+  calcMode?: BazarMemoCalcMode;
+  cashBefore?: number;
+  cashAfter?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

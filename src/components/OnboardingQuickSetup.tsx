@@ -262,6 +262,22 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
     0
   );
 
+  const hasStep1Input = incomeEntries.some(
+    (entry) => parsePositiveNumber(entry.amount) > 0
+  );
+  const hasStep2Input = expenseEntries.some(
+    (entry) => parsePositiveNumber(entry.amount) > 0
+  );
+  const hasValidPendingDebt =
+    Boolean(debtPersonInput.trim()) && parsePositiveNumber(debtAmountInput) > 0;
+  const hasStep3Input = debts.length > 0 || hasValidPendingDebt;
+  const hasStep4Input = allBalanceAccounts.some((account) => {
+    const raw = (accountInputs[account] || '').trim();
+    if (!raw) return false;
+    const num = parseFloat(raw);
+    return Number.isFinite(num) && num >= 0;
+  });
+
   const updateIncomeEntry = <K extends keyof TransactionDraft>(
     index: number,
     field: K,
@@ -317,6 +333,7 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
   };
 
   const handleAdvanceFromStep3 = () => {
+    if (!hasStep3Input) return;
     const person = debtPersonInput.trim();
     const amount = parsePositiveNumber(debtAmountInput);
     if (person && amount > 0) {
@@ -337,6 +354,7 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
 
   const handleCompleteAllSteps = async (skipBalanceStep = false) => {
     if (isSubmitting) return;
+    if (!skipBalanceStep && !hasStep4Input) return;
     setIsSubmitting(true);
     try {
       const validIncomes = incomeEntries.filter(
@@ -393,9 +411,9 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
 
   const handleNextBySwipe = () => {
     if (phase === 'bridge') setPhase('step1');
-    else if (phase === 'step1') setPhase('step2');
-    else if (phase === 'step2') setPhase('step3');
-    else if (phase === 'step3') handleAdvanceFromStep3();
+    else if (phase === 'step1' && hasStep1Input) setPhase('step2');
+    else if (phase === 'step2' && hasStep2Input) setPhase('step3');
+    else if (phase === 'step3' && hasStep3Input) handleAdvanceFromStep3();
   };
 
   const handleSwipeStart = (clientX: number, clientY: number, target: EventTarget | null) => {
@@ -445,7 +463,7 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
   }
 
   const tactilePrimaryBtn =
-    'flex min-h-[52px] w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-[14px] bg-[#147E52] px-5 py-3 text-[16px] font-semibold text-white shadow-[0_4px_12px_rgba(20,126,82,0.18)] transition-all hover:bg-[#0f6843] active:scale-[0.99] disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#147E52] focus-visible:ring-offset-2';
+    'flex min-h-[52px] w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-[14px] bg-[#147E52] px-5 py-3 text-[16px] font-semibold text-white shadow-[0_4px_12px_rgba(20,126,82,0.18)] transition-all hover:bg-[#0f6843] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none disabled:hover:bg-[#147E52] disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#147E52] focus-visible:ring-offset-2';
 
   const tactileSecondaryBtn =
     'flex min-h-[52px] w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-[14px] border border-slate-300 bg-white px-5 py-3 text-[15.5px] font-semibold text-slate-900 transition-all hover:border-slate-400 hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#147E52] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-800';
@@ -780,7 +798,11 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
               <div className="mt-6 space-y-2">
                 <button
                   type="button"
-                  onClick={() => setPhase('step2')}
+                  disabled={!hasStep1Input}
+                  onClick={() => {
+                    if (!hasStep1Input) return;
+                    setPhase('step2');
+                  }}
                   className={tactilePrimaryBtn}
                 >
                   <span>{ob.s6SaveAndNext}</span>
@@ -1026,7 +1048,11 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
               <div className="mt-6 space-y-2">
                 <button
                   type="button"
-                  onClick={() => setPhase('step3')}
+                  disabled={!hasStep2Input}
+                  onClick={() => {
+                    if (!hasStep2Input) return;
+                    setPhase('step3');
+                  }}
                   className={tactilePrimaryBtn}
                 >
                   <span>{ob.s6SaveAndNext}</span>
@@ -1175,6 +1201,7 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
               <div className="mt-6 space-y-2">
                 <button
                   type="button"
+                  disabled={!hasStep3Input}
                   onClick={handleAdvanceFromStep3}
                   className={tactilePrimaryBtn}
                 >
@@ -1318,7 +1345,7 @@ export const OnboardingQuickSetup: React.FC<OnboardingQuickSetupProps> = ({
               <div className="mt-6 space-y-2">
                 <button
                   type="button"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !hasStep4Input}
                   onClick={() => void handleCompleteAllSteps(false)}
                   className={tactilePrimaryBtn}
                 >

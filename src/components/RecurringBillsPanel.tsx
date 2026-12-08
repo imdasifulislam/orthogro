@@ -582,7 +582,7 @@ export const RecurringBillsPanel: React.FC<RecurringBillsPanelProps> = ({
             )}
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+          <div className="space-y-2 p-3 sm:p-4">
             {evaluatedBills.map((item) => {
               const { bill, status, isPaidThisMonth, daysUntilDue } = item;
               const catStyle =
@@ -615,7 +615,7 @@ export const RecurringBillsPanel: React.FC<RecurringBillsPanelProps> = ({
               return (
                 <div
                   key={bill.id}
-                  className="px-5 py-3.5 transition-colors hover:bg-slate-50/50 dark:hover:bg-slate-800/30"
+                  className="rounded-2xl border border-slate-200/90 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300 hover:bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-slate-700 dark:hover:bg-slate-800/40"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2.5">

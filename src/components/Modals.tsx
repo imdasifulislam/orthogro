@@ -503,7 +503,7 @@ const DrilldownTxRow: React.FC<{
   const isInteractive = !isReadOnly || isDebt;
 
   return (
-    <div className="relative overflow-hidden">
+    <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800">
       {!isReadOnly && (
         <div
           className={`absolute inset-y-0 right-0 flex ${trayWidthClass} bg-slate-100 dark:bg-slate-800`}
@@ -586,7 +586,7 @@ const DrilldownTxRow: React.FC<{
         style={{
           transform: `translateX(${isOpen && !isReadOnly ? -revealWidth : 0}px)`,
         }}
-        className={`relative z-10 flex min-h-[54px] touch-pan-y items-center justify-between gap-3 bg-white px-1.5 py-3 transition-transform duration-200 ease-out select-none dark:bg-slate-900 ${
+        className={`relative z-10 flex min-h-[54px] touch-pan-y items-center justify-between gap-3 bg-white px-3.5 py-3 transition-transform duration-200 ease-out select-none dark:bg-slate-900 ${
           isInteractive ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800' : ''
         }`}
       >
@@ -674,6 +674,9 @@ export const DrilldownModal: React.FC<{
   transactions: Transaction[];
   wallets?: string[];
   savingsList?: string[];
+  expenseCategories?: string[];
+  incomeCategories?: string[];
+  expenseSubCategories?: Record<string, string[]>;
   walletBalances?: Record<string, number>;
   categoryStyles?: Record<string, CategoryStyle>;
   currency: CurrencySymbol;
@@ -700,6 +703,9 @@ export const DrilldownModal: React.FC<{
   transactions,
   wallets = [],
   savingsList = [],
+  expenseCategories = [],
+  incomeCategories = [],
+  expenseSubCategories = {},
   walletBalances = {},
   categoryStyles = {},
   currency,
@@ -1402,6 +1408,9 @@ export const DrilldownModal: React.FC<{
             transactions={transactions}
             wallets={wallets}
             savingsList={savingsList}
+            expenseCategories={expenseCategories}
+            incomeCategories={incomeCategories}
+            expenseSubCategories={expenseSubCategories}
             walletBalances={walletBalances}
             currency={currency}
             onSelectDrilldown={onSelectDrilldown}
@@ -1532,7 +1541,7 @@ export const DrilldownModal: React.FC<{
                     ? { transform: `translateX(${catSwipeX}px)` }
                     : undefined
                 }
-                className={`divide-y divide-slate-100 dark:divide-slate-800 ${
+                className={`space-y-2 py-0.5 ${
                   canStepCategoryPeriod && !isSwipingCat
                     ? 'transition-transform duration-200 ease-out'
                     : ''
@@ -1609,7 +1618,7 @@ export const DrilldownModal: React.FC<{
                           onClose();
                           onInspectDebt(group.representativeTx);
                         }}
-                        className="flex w-full cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-3 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700 dark:hover:bg-slate-800/60"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-1.5">
@@ -1889,6 +1898,12 @@ export const DebtHistoryModal: React.FC<{
   onClose,
 }) => {
   const { lang, t } = useTranslation();
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedEventId(null);
+  }, [item?.id]);
+
   if (!item) return null;
 
   const ledger = getPersonDebtLedger(allTransactions, item);
@@ -1985,90 +2000,134 @@ export const DebtHistoryModal: React.FC<{
           {t.modals.debtHistoryTitle}
         </h4>
 
-        <div className="no-scrollbar min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+        <div className="no-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto">
           {ledger.timeline.map((evt) => {
             const isPayment = evt.kind === 'payment';
             const displayDate = evt.rawDate
               ? formatDisplayDate(evt.rawDate, lang)
               : evt.date;
+            const canEdit = !isReadOnly && !isPayment && Boolean(onEditEntry);
+            const canDelete = !isReadOnly && Boolean(onDeleteEntry);
+            const canAct = canEdit || canDelete;
+            const isSelected = canAct && selectedEventId === evt.id;
+            const revealWidth = canDelete && canEdit ? 112 : 56;
+            const trayWidthClass = canDelete && canEdit ? 'w-28' : 'w-14';
 
             return (
-              <div key={evt.id} className="flex items-start justify-between gap-2.5 py-2.5 text-xs">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`font-mono-num font-extrabold tabular-nums ${
-                        isPayment
-                          ? 'text-[#16845B] dark:text-emerald-400'
-                          : isLend
-                          ? 'text-blue-700 dark:text-blue-400'
-                          : 'text-purple-700 dark:text-purple-400'
-                      }`}
-                    >
-                      {isPayment ? '-' : '+'}
-                      {formatMoney(evt.amount, currency)}
-                    </span>
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                        isPayment
-                          ? 'bg-emerald-50 text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400'
-                          : isLend
-                          ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                          : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
-                      }`}
-                    >
-                      {isPayment
-                        ? isLend
-                          ? t.modals.paymentReceived
-                          : t.modals.paymentPaid
-                        : isLend
-                        ? t.modals.debtAddedLent
-                        : t.modals.debtAddedBorrowed}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    {displayDate}
-                    {evt.wallet ? ` · ${evt.wallet}` : ''}
-                  </div>
-                  {evt.note && (
-                    <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
-                      {evt.note}
-                    </div>
-                  )}
-                </div>
-
-                {!isReadOnly && (onEditEntry || onDeleteEntry) && (
-                  <div className="flex shrink-0 items-center gap-1 pt-0.5">
-                    {!isPayment && onEditEntry && (
-                      <button
-                        type="button"
-                        aria-label={t.txItem.editAction}
-                        onClick={() => {
-                          onClose();
-                          onEditEntry(evt.tx);
-                        }}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-[#102A43] dark:hover:bg-slate-800 dark:hover:text-slate-100"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                    {onDeleteEntry && (
+              <div
+                key={evt.id}
+                className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800"
+              >
+                {/* Revealed action tray (matches Recent Transactions slide style) */}
+                {canAct && (
+                  <div
+                    className={`absolute inset-y-0 right-0 flex ${trayWidthClass} bg-slate-100 dark:bg-slate-800`}
+                  >
+                    {canDelete && onDeleteEntry && (
                       <button
                         type="button"
                         aria-label={t.txItem.deleteAction}
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedEventId(null);
                           onDeleteEntry(evt.tx.id);
                           if (ledger.entries.length <= 1 && !isPayment) {
                             onClose();
                           }
                         }}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                        className="flex flex-1 cursor-pointer items-center justify-center text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                    {canEdit && onEditEntry && (
+                      <button
+                        type="button"
+                        aria-label={t.txItem.editAction}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedEventId(null);
+                          onClose();
+                          onEditEntry(evt.tx);
+                        }}
+                        className="flex flex-1 cursor-pointer items-center justify-center text-slate-600 transition-colors hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
+                      >
+                        <Pencil className="h-4 w-4" />
                       </button>
                     )}
                   </div>
                 )}
+
+                {/* Foreground history row */}
+                <div
+                  role={canAct ? 'button' : undefined}
+                  tabIndex={canAct ? 0 : undefined}
+                  aria-expanded={canAct ? isSelected : undefined}
+                  onClick={() => {
+                    if (!canAct) return;
+                    setSelectedEventId((prev) => (prev === evt.id ? null : evt.id));
+                  }}
+                  onKeyDown={(e) => {
+                    if (!canAct) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedEventId((prev) => (prev === evt.id ? null : evt.id));
+                    }
+                  }}
+                  style={
+                    canAct
+                      ? { transform: `translateX(${isSelected ? -revealWidth : 0}px)` }
+                      : undefined
+                  }
+                  className={`relative z-10 bg-white px-3 py-2.5 text-xs transition-transform duration-200 ease-out select-none dark:bg-slate-900 ${
+                    canAct
+                      ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800'
+                      : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`font-mono-num font-extrabold tabular-nums ${
+                          isPayment
+                            ? 'text-[#16845B] dark:text-emerald-400'
+                            : isLend
+                            ? 'text-blue-700 dark:text-blue-400'
+                            : 'text-purple-700 dark:text-purple-400'
+                        }`}
+                      >
+                        {isPayment ? '-' : '+'}
+                        {formatMoney(evt.amount, currency)}
+                      </span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          isPayment
+                            ? 'bg-emerald-50 text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400'
+                            : isLend
+                            ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                            : 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                        }`}
+                      >
+                        {isPayment
+                          ? isLend
+                            ? t.modals.paymentReceived
+                            : t.modals.paymentPaid
+                          : isLend
+                          ? t.modals.debtAddedLent
+                          : t.modals.debtAddedBorrowed}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {displayDate}
+                      {evt.wallet ? ` · ${evt.wallet}` : ''}
+                    </div>
+                    {evt.note && (
+                      <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
+                        {evt.note}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -2381,8 +2440,14 @@ export const EditNameModal: React.FC<{
                 onClick={onStartMerge}
                 className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-sky-400 dark:hover:bg-sky-950/30"
               >
-                <span>{t.modals.mergeCategoryOption}</span>
-                <GitMerge className="h-4 w-4" />
+                <span>
+                  {editingItem.listType === 'sub_cat'
+                    ? t.modals.mergeSubCategoryOption
+                    : editingItem.listType === 'inc_cat'
+                    ? t.modals.mergeIncomeCategoryOption
+                    : t.modals.mergeCategoryOption}
+                </span>
+                <GitMerge className="h-4 w-4 shrink-0" />
               </button>
             )}
           </div>
@@ -2655,8 +2720,8 @@ export const MergeCategoryModal: React.FC<{
     txCount: number;
     triggeredByDelete?: boolean;
   } | null;
-  mergeMode: 'merge' | 'as_sub';
-  setMergeMode: (mode: 'merge' | 'as_sub') => void;
+  mergeMode: 'merge' | 'as_sub' | 'as_cat';
+  setMergeMode: (mode: 'merge' | 'as_sub' | 'as_cat') => void;
   targetCategory: string;
   setTargetCategory: (cat: string) => void;
   targetSubCategory: string;
@@ -2699,8 +2764,14 @@ export const MergeCategoryModal: React.FC<{
   const canSaveAsSub =
     (isExp && availableCategories.some((c) => c !== mergeTarget.categoryName)) ||
     (isSub && availableCategories.some((c) => c !== parentCat));
+  const canSaveAsCat = isSub;
 
-  const effectiveMode: 'merge' | 'as_sub' = !isInc && canSaveAsSub ? mergeMode : 'merge';
+  const effectiveMode: 'merge' | 'as_sub' | 'as_cat' =
+    mergeMode === 'as_cat' && canSaveAsCat
+      ? 'as_cat'
+      : mergeMode === 'as_sub' && !isInc && canSaveAsSub
+      ? 'as_sub'
+      : 'merge';
 
   const selectableCategories = availableCategories.filter((cat) => {
     if (isExp || isInc) return cat !== mergeTarget.categoryName;
@@ -2713,35 +2784,46 @@ export const MergeCategoryModal: React.FC<{
     : selectableCategories[0] || '';
 
   const targetSubOptions =
-    isSub && effectiveMode === 'merge' && resolvedTargetCategory
+    (isSub || isExp) && effectiveMode === 'merge' && resolvedTargetCategory
       ? (expenseSubCategories[resolvedTargetCategory] || []).filter(
-          (sub) => !(resolvedTargetCategory === parentCat && sub === mergeTarget.categoryName)
+          (sub) => !(isSub && resolvedTargetCategory === parentCat && sub === mergeTarget.categoryName)
         )
       : [];
 
+  const resolvedTargetSub = targetSubOptions.includes(targetSubCategory) ? targetSubCategory : '';
+
+  const existingTopLevelMatch = isSub
+    ? availableCategories.find(
+        (c) => c.toLowerCase() === mergeTarget.categoryName.trim().toLowerCase()
+      )
+    : undefined;
+
   const destinationKind: CategoryKind = isInc ? 'inc' : 'exp';
   const destinationStyle = resolvedTargetCategory
-    ? isSub && effectiveMode === 'merge' && targetSubCategory
+    ? (isSub || isExp) && effectiveMode === 'merge' && resolvedTargetSub
       ? getCategoryStyle(
           categoryStyles,
           'sub',
-          getSubCategoryTargetName(resolvedTargetCategory, targetSubCategory)
+          getSubCategoryTargetName(resolvedTargetCategory, resolvedTargetSub)
         )
       : getCategoryStyle(categoryStyles, destinationKind, resolvedTargetCategory)
     : null;
 
   const isInvalidAction =
-    !resolvedTargetCategory ||
-    ((isExp || isInc) && resolvedTargetCategory === mergeTarget.categoryName) ||
-    (isSub && effectiveMode === 'as_sub' && resolvedTargetCategory === parentCat) ||
-    (isSub &&
-      effectiveMode === 'merge' &&
-      resolvedTargetCategory === parentCat &&
-      targetSubCategory === mergeTarget.categoryName);
+    effectiveMode === 'as_cat'
+      ? !isSub || !parentCat
+      : !resolvedTargetCategory ||
+        ((isExp || isInc) && resolvedTargetCategory === mergeTarget.categoryName) ||
+        (isSub && effectiveMode === 'as_sub' && resolvedTargetCategory === parentCat) ||
+        (isSub &&
+          effectiveMode === 'merge' &&
+          resolvedTargetCategory === parentCat &&
+          resolvedTargetSub === mergeTarget.categoryName);
 
-  const handleModeSwitch = (nextMode: 'merge' | 'as_sub') => {
+  const handleModeSwitch = (nextMode: 'merge' | 'as_sub' | 'as_cat') => {
     setMergeMode(nextMode);
     setTargetSubCategory('');
+    if (nextMode === 'as_cat') return;
     const nextValidCats = availableCategories.filter((cat) => {
       if (isExp || isInc) return cat !== mergeTarget.categoryName;
       if (isSub && nextMode === 'as_sub') return cat !== parentCat;
@@ -2763,7 +2845,7 @@ export const MergeCategoryModal: React.FC<{
       >
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            {effectiveMode === 'as_sub' ? (
+            {effectiveMode === 'as_sub' || effectiveMode === 'as_cat' ? (
               <CornerDownRight className="h-4 w-4 shrink-0 text-[#16845B] dark:text-emerald-400" />
             ) : (
               <GitMerge className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
@@ -2804,9 +2886,37 @@ export const MergeCategoryModal: React.FC<{
           )}
         </div>
 
-        {/* Mode Switcher: Merge into Category vs Save as Sub-category */}
-        {!isInc && canSaveAsSub && (
-          <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
+        {/* Mode Switcher */}
+        {isSub ? (
+          <div
+            className={`mb-3 grid gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80 ${
+              canSaveAsSub ? 'grid-cols-3' : 'grid-cols-2'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => handleModeSwitch('as_cat')}
+              className={`min-h-[34px] cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                effectiveMode === 'as_cat'
+                  ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
+                  : 'text-slate-500 hover:text-[#102A43] dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              {t.modals.mergeModeAsCatTab}
+            </button>
+            {canSaveAsSub && (
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('as_sub')}
+                className={`min-h-[34px] cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                  effectiveMode === 'as_sub'
+                    ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
+                    : 'text-slate-500 hover:text-[#102A43] dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {t.modals.mergeModeMoveSubTab}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleModeSwitch('merge')}
@@ -2818,18 +2928,35 @@ export const MergeCategoryModal: React.FC<{
             >
               {t.modals.mergeModeMergeTab}
             </button>
-            <button
-              type="button"
-              onClick={() => handleModeSwitch('as_sub')}
-              className={`min-h-[34px] cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
-                effectiveMode === 'as_sub'
-                  ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
-                  : 'text-slate-500 hover:text-[#102A43] dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              {t.modals.mergeModeAsSubTab}
-            </button>
           </div>
+        ) : (
+          !isInc &&
+          canSaveAsSub && (
+            <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('merge')}
+                className={`min-h-[34px] cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                  effectiveMode === 'merge'
+                    ? 'bg-white text-sky-700 shadow-xs dark:bg-slate-900 dark:text-sky-400'
+                    : 'text-slate-500 hover:text-[#102A43] dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {t.modals.mergeModeMergeTab}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('as_sub')}
+                className={`min-h-[34px] cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                  effectiveMode === 'as_sub'
+                    ? 'bg-white text-[#16845B] shadow-xs dark:bg-slate-900 dark:text-emerald-400'
+                    : 'text-slate-500 hover:text-[#102A43] dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {t.modals.mergeModeAsSubTab}
+              </button>
+            </div>
+          )
         )}
 
         {mergeTarget.triggeredByDelete && mergeTarget.txCount > 0 ? (
@@ -2840,7 +2967,9 @@ export const MergeCategoryModal: React.FC<{
         ) : (
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
             {isSub ? (
-              effectiveMode === 'as_sub' ? (
+              effectiveMode === 'as_cat' ? (
+                t.modals.mergeSubAsCatDesc
+              ) : effectiveMode === 'as_sub' ? (
                 t.modals.mergeSubMoveDesc
               ) : (
                 t.modals.mergeSubIntoDesc
@@ -2857,61 +2986,88 @@ export const MergeCategoryModal: React.FC<{
           </p>
         )}
 
-        {/* Target Category Selector */}
-        <div className="mt-4">
-          <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-            {effectiveMode === 'as_sub'
-              ? t.modals.saveUnderCategoryLabel
-              : t.modals.mergeIntoLabel}
-          </label>
-          <div className="flex items-center gap-2">
-            {destinationStyle && <CategoryIconBadge style={destinationStyle} size="md" />}
-            <select
-              value={resolvedTargetCategory}
-              onChange={(e) => {
-                setTargetCategory(e.target.value);
-                setTargetSubCategory('');
-              }}
-              className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {selectableCategories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+        {/* Save as Top-level Category Preview */}
+        {effectiveMode === 'as_cat' && isSub ? (
+          <div className="mt-4 space-y-2.5">
+            <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2.5 text-xs font-semibold text-[#16845B] dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+              <CategoryIconBadge style={sourceStyle} size="sm" />
+              <span className="truncate font-bold">
+                {existingTopLevelMatch || mergeTarget.categoryName}
+              </span>
+            </div>
+            {existingTopLevelMatch && (
+              <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                {t.modals.mergeSubAsCatExistingHint}
+              </p>
+            )}
           </div>
-        </div>
+        ) : (
+          <>
+            {/* Target Category Selector */}
+            <div className="mt-4">
+              <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {effectiveMode === 'as_sub'
+                  ? t.modals.saveUnderCategoryLabel
+                  : t.modals.mergeIntoLabel}
+              </label>
+              <div className="flex items-center gap-2">
+                {destinationStyle && <CategoryIconBadge style={destinationStyle} size="md" />}
+                <select
+                  value={resolvedTargetCategory}
+                  onChange={(e) => {
+                    setTargetCategory(e.target.value);
+                    setTargetSubCategory('');
+                  }}
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {selectableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-        {/* Optional Target Sub-category when merging a sub-category */}
-        {isSub && effectiveMode === 'merge' && targetSubOptions.length > 0 && (
-          <div className="mt-3">
-            <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              {t.modals.targetSubCategoryLabel}
-            </label>
-            <select
-              value={targetSubCategory}
-              onChange={(e) => setTargetSubCategory(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              <option value="">{t.modals.targetSubNoneOption}</option>
-              {targetSubOptions.map((sub) => (
-                <option key={sub} value={sub}>
-                  {sub}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+            {/* Optional Target Sub-category when merging an expense category or sub-category */}
+            {(isSub || isExp) && effectiveMode === 'merge' && targetSubOptions.length > 0 && (
+              <div className="mt-3">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {t.modals.targetSubCategoryLabel}
+                </label>
+                <select
+                  value={resolvedTargetSub}
+                  onChange={(e) => setTargetSubCategory(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="">{t.modals.targetSubNoneOption}</option>
+                  {targetSubOptions.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-        {/* Result Preview */}
-        {effectiveMode === 'as_sub' && resolvedTargetCategory && (
-          <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-[#16845B] dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
-            <CornerDownRight className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">
-              {resolvedTargetCategory} › {mergeTarget.categoryName}
-            </span>
-          </div>
+            {/* Result Preview */}
+            {effectiveMode === 'as_sub' && resolvedTargetCategory && (
+              <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-[#16845B] dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                <CornerDownRight className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {resolvedTargetCategory} › {mergeTarget.categoryName}
+                </span>
+              </div>
+            )}
+            {effectiveMode === 'merge' && resolvedTargetCategory && resolvedTargetSub && (
+              <div className="mt-3 flex items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50/70 px-3 py-2 text-xs font-semibold text-sky-700 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-300">
+                <GitMerge className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {resolvedTargetCategory} › {resolvedTargetSub}
+                </span>
+              </div>
+            )}
+          </>
         )}
 
         <div className="mt-5 space-y-2">
@@ -2920,12 +3076,18 @@ export const MergeCategoryModal: React.FC<{
             disabled={isInvalidAction}
             onClick={onConfirmMerge}
             className={`min-h-[42px] w-full cursor-pointer rounded-xl py-2 text-xs font-bold text-white disabled:opacity-50 ${
-              effectiveMode === 'as_sub'
+              effectiveMode === 'as_sub' || effectiveMode === 'as_cat'
                 ? 'bg-[#16845B] hover:bg-[#126B4A]'
                 : 'bg-sky-700 hover:bg-sky-800'
             }`}
           >
-            {effectiveMode === 'as_sub' ? t.modals.saveAsSubBtn : t.modals.mergeAndDeleteBtn}
+            {effectiveMode === 'as_cat'
+              ? t.modals.saveAsCatBtn
+              : effectiveMode === 'as_sub'
+              ? isSub
+                ? t.modals.moveSubBtn
+                : t.modals.saveAsSubBtn
+              : t.modals.mergeAndDeleteBtn}
           </button>
           <button
             type="button"
@@ -3020,8 +3182,10 @@ export const CustomizeGridsModal: React.FC<{
   open: boolean;
   gridOrder: GridKey[];
   visibleGrids: Record<GridKey, boolean>;
+  showPriorityNudgeCard?: boolean;
   showAssistantButton: boolean;
   onToggleGrid: (key: GridKey) => void;
+  onTogglePriorityNudgeCard?: () => void;
   onToggleAssistantButton: () => void;
   onReorderGrids: (newOrder: GridKey[]) => void;
   onClose: () => void;
@@ -3029,8 +3193,10 @@ export const CustomizeGridsModal: React.FC<{
   open,
   gridOrder,
   visibleGrids,
+  showPriorityNudgeCard = true,
   showAssistantButton,
   onToggleGrid,
+  onTogglePriorityNudgeCard,
   onToggleAssistantButton,
   onReorderGrids,
   onClose,
@@ -3115,6 +3281,26 @@ export const CustomizeGridsModal: React.FC<{
         </p>
 
         <div className="max-h-[60vh] space-y-2 overflow-y-auto pr-0.5">
+          {onTogglePriorityNudgeCard && (
+            <div className="mb-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-200/80 bg-[#F4FAF6] px-3 py-2.5 transition-colors hover:bg-emerald-50/80 dark:border-emerald-900/50 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40">
+                <input
+                  type="checkbox"
+                  checked={showPriorityNudgeCard}
+                  onChange={onTogglePriorityNudgeCard}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded accent-[#15803d]"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold text-[#14532d] dark:text-emerald-300">
+                    {t.dashboard.showPriorityNudgeLabel}
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    {t.dashboard.showPriorityNudgeDesc}
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
           {gridOrder.map((key, idx) => {
             const isDragging = draggedIndex === idx;
             const isDragTarget =
@@ -3267,6 +3453,7 @@ export const BudgetGoalsModal: React.FC<{
   const [selectedCategory, setSelectedCategory] = useState('');
   const [limitInput, setLimitInput] = useState('');
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -3274,6 +3461,7 @@ export const BudgetGoalsModal: React.FC<{
   useEffect(() => {
     if (!open) {
       setCategoryPickerOpen(false);
+      setSelectedGoalId(null);
       return;
     }
     if (initialGoal) {
@@ -3447,9 +3635,16 @@ export const BudgetGoalsModal: React.FC<{
           </form>
 
           <div>
-            <div className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-            {t.modals.activeGoals} ({budgetGoals.length})
-          </div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                {t.modals.activeGoals} ({budgetGoals.length})
+              </span>
+              {budgetGoals.length > 0 && (
+                <span className="truncate text-[10.5px] text-slate-400 dark:text-slate-500">
+                  {t.dashboard.tapRowForEditDeleteHint}
+                </span>
+              )}
+            </div>
           {budgetGoals.length === 0 ? (
             <p className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
               {t.modals.noBudgetsYet}
@@ -3459,6 +3654,7 @@ export const BudgetGoalsModal: React.FC<{
               {budgetGoals.map((goal) => {
                 const spent = monthlySpentByCategory[goal.category] || 0;
                 const pct = goal.monthlyLimit > 0 ? Math.round((spent / goal.monthlyLimit) * 100) : 0;
+                const isSelected = selectedGoalId === goal.id;
                 const statusText =
                   pct > 100
                     ? t.dashboard.overBudget
@@ -3475,7 +3671,22 @@ export const BudgetGoalsModal: React.FC<{
                 return (
                   <div
                     key={goal.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setSelectedGoalId((prev) => (prev === goal.id ? null : goal.id))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedGoalId((prev) => (prev === goal.id ? null : goal.id));
+                      }
+                    }}
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition-colors ${
+                      isSelected
+                        ? 'border-[#15803d] bg-[#F4FAF6] dark:border-emerald-500/60 dark:bg-emerald-950/30'
+                        : 'border-slate-200 bg-slate-50 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700'
+                    }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <CategoryIconBadge
@@ -3494,35 +3705,47 @@ export const BudgetGoalsModal: React.FC<{
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Edit ${goal.category} budget`}
-                        onClick={() => {
-                          setSelectedCategory(goal.category);
-                          setLimitInput(String(goal.monthlyLimit));
-                          setEditingGoalId(goal.id);
-                          bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
+                    {isSelected ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${goal.category} budget`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedCategory(goal.category);
+                            setLimitInput(String(goal.monthlyLimit));
+                            setEditingGoalId(goal.id);
+                            bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-emerald-200 bg-white text-[#14532d] transition-colors hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${goal.category} budget`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onDeleteGoal(goal.id);
+                            setSelectedGoalId(null);
+                            if (editingGoalId === goal.id) {
+                              setEditingGoalId(null);
+                              setLimitInput('');
+                            }
+                          }}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition-colors hover:bg-rose-50 dark:border-rose-900/60 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="shrink-0 text-xs font-bold tracking-widest text-slate-400 dark:text-slate-500"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${goal.category} budget`}
-                        onClick={() => {
-                          void onDeleteGoal(goal.id);
-                          if (editingGoalId === goal.id) {
-                            setEditingGoalId(null);
-                            setLimitInput('');
-                          }
-                        }}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                        •••
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -3608,6 +3831,7 @@ export const SavingGoalsModal: React.FC<{
   const [startDate, setStartDate] = useState(getTodayISO());
   const [endDate, setEndDate] = useState('');
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -3638,6 +3862,7 @@ export const SavingGoalsModal: React.FC<{
   useEffect(() => {
     if (!open) {
       setAccountPickerOpen(false);
+      setSelectedGoalId(null);
       return;
     }
     if (initialGoal) {
@@ -3941,9 +4166,16 @@ export const SavingGoalsModal: React.FC<{
           </form>
 
           <div>
-            <div className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-            {t.modals.activeSavingGoals} ({savingGoals.length})
-          </div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                {t.modals.activeSavingGoals} ({savingGoals.length})
+              </span>
+              {savingGoals.length > 0 && (
+                <span className="truncate text-[10.5px] text-slate-400 dark:text-slate-500">
+                  {t.dashboard.tapRowForEditDeleteHint}
+                </span>
+              )}
+            </div>
           {savingGoals.length === 0 ? (
             <p className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
               {t.modals.noSavingGoalsYet}
@@ -3956,6 +4188,7 @@ export const SavingGoalsModal: React.FC<{
                   computeSavingGoalProgress(goal, transactions, savingsList, lang);
                 const roundedPct = Math.max(0, Math.round(progress.pct));
                 const reached = progress.pct >= 100;
+                const isSelected = selectedGoalId === goal.id;
                 const statusColor = reached
                   ? 'text-[#16845B] dark:text-emerald-400'
                   : 'text-sky-600 dark:text-sky-400';
@@ -3963,7 +4196,22 @@ export const SavingGoalsModal: React.FC<{
                 return (
                   <div
                     key={goal.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setSelectedGoalId((prev) => (prev === goal.id ? null : goal.id))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedGoalId((prev) => (prev === goal.id ? null : goal.id));
+                      }
+                    }}
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition-colors ${
+                      isSelected
+                        ? 'border-[#15803d] bg-[#F4FAF6] dark:border-emerald-500/60 dark:bg-emerald-950/30'
+                        : 'border-slate-200 bg-slate-50 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700'
+                    }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       {goal.account ? (
@@ -3992,38 +4240,50 @@ export const SavingGoalsModal: React.FC<{
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Edit ${goal.title} saving goal`}
-                        onClick={() => {
-                          setTitleInput(goal.title);
-                          setPeriodType(goal.periodType);
-                          setSelectedAccount(goal.account || '');
-                          setTargetInput(String(goal.targetAmount));
-                          setStartDate(goal.startDate || getTodayISO());
-                          setEndDate(goal.endDate || getDefaultEndDate());
-                          setEditingGoalId(goal.id);
-                          bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
+                    {isSelected ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${goal.title} saving goal`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTitleInput(goal.title);
+                            setPeriodType(goal.periodType);
+                            setSelectedAccount(goal.account || '');
+                            setTargetInput(String(goal.targetAmount));
+                            setStartDate(goal.startDate || getTodayISO());
+                            setEndDate(goal.endDate || getDefaultEndDate());
+                            setEditingGoalId(goal.id);
+                            bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-emerald-200 bg-white text-[#14532d] transition-colors hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${goal.title} saving goal`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onDeleteGoal(goal.id);
+                            setSelectedGoalId(null);
+                            if (editingGoalId === goal.id) {
+                              resetForm();
+                            }
+                          }}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition-colors hover:bg-rose-50 dark:border-rose-900/60 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="shrink-0 text-xs font-bold tracking-widest text-slate-400 dark:text-slate-500"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${goal.title} saving goal`}
-                        onClick={() => {
-                          void onDeleteGoal(goal.id);
-                          if (editingGoalId === goal.id) {
-                            resetForm();
-                          }
-                        }}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                        •••
+                      </span>
+                    )}
                   </div>
                 );
               })}

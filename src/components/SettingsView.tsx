@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -58,9 +58,20 @@ import {
   getSubCategoryTargetName,
 } from '../utils/categoryVisuals';
 import { PWAInstallButton } from './PWAInstallButton';
-import { SharedAccessView } from './SharedAccessView';
-import { TaxReportView } from './TaxReportView';
 import type { PinLength } from '../utils/appPin';
+
+const SharedAccessView = lazy(() =>
+  import('./SharedAccessView').then((m) => ({ default: m.SharedAccessView }))
+);
+const TaxReportView = lazy(() =>
+  import('./TaxReportView').then((m) => ({ default: m.TaxReportView }))
+);
+
+const SubViewFallback: React.FC = () => (
+  <div className="flex min-h-[40vh] items-center justify-center">
+    <div className="h-7 w-7 animate-spin rounded-full border-[3px] border-emerald-100 border-t-[#16845B] dark:border-slate-800 dark:border-t-emerald-400" />
+  </div>
+);
 
 interface SettingsViewProps {
   settingsView: SettingsViewType;
@@ -422,8 +433,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onMergeCategory(type, item)}
-                        aria-label={`${t.modals.mergeCategoryOption}: ${item}`}
-                        title={t.modals.mergeCategoryOption}
+                        aria-label={`${
+                          type === 'inc_cat'
+                            ? t.modals.mergeIncomeCategoryOption
+                            : t.modals.mergeCategoryOption
+                        }: ${item}`}
+                        title={
+                          type === 'inc_cat'
+                            ? t.modals.mergeIncomeCategoryOption
+                            : t.modals.mergeCategoryOption
+                        }
                         className="flex h-9 w-9 items-center justify-center rounded-lg text-sky-600 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/50"
                       >
                         <GitMerge className="h-4 w-4" />
@@ -492,8 +511,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onMergeSubCategory(item, sub)}
-                                  aria-label={`${t.modals.mergeCategoryOption}: ${sub}`}
-                                  title={t.modals.mergeCategoryOption}
+                                  aria-label={`${t.modals.mergeSubCategoryOption}: ${sub}`}
+                                  title={t.modals.mergeSubCategoryOption}
                                   className="flex h-7 w-7 items-center justify-center rounded-md text-sky-600 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/50"
                                 >
                                   <GitMerge className="h-3.5 w-3.5" />
@@ -957,40 +976,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
   if (settingsView === 'tax_report') {
     return (
-      <TaxReportView
-        transactions={transactions}
-        wallets={wallets}
-        savingsList={savingsList}
-        categoryStyles={categoryStyles}
-        currency={currency}
-        onBack={() => setSettingsView('pro_features')}
-        backLabel={t.settings.backToProFeatures}
-      />
+      <Suspense fallback={<SubViewFallback />}>
+        <TaxReportView
+          transactions={transactions}
+          wallets={wallets}
+          savingsList={savingsList}
+          categoryStyles={categoryStyles}
+          currency={currency}
+          onBack={() => setSettingsView('pro_features')}
+          backLabel={t.settings.backToProFeatures}
+        />
+      </Suspense>
     );
   }
   if (settingsView === 'shared_access') {
     return (
-      <SharedAccessView
-        currentUser={currentUser}
-        activeSharedWorkspace={activeSharedWorkspace}
-        outgoingInvites={outgoingInvites}
-        pendingIncomingInvites={pendingIncomingInvites}
-        acceptedSharedWorkspaces={acceptedSharedWorkspaces}
-        onBack={() => setSettingsView('pro_features')}
-        backLabel={t.settings.backToProFeatures}
-        onGoogleLogin={onGoogleLogin}
-        onSwitchToOwn={onSwitchToOwn}
-        onSwitchToShared={onSwitchToShared}
-        onCreateEmailInvite={onCreateEmailInvite}
-        onCreateCodeInvite={onCreateCodeInvite}
-        onJoinByCode={onJoinByCode}
-        onAcceptInvite={onAcceptInvite}
-        onDeclineInvite={onDeclineInvite}
-        onUpdateInviteRole={onUpdateInviteRole}
-        onRevokeInvite={onRevokeInvite}
-        onDeleteInvite={onDeleteInvite}
-        onLeaveSharedWorkspace={onLeaveSharedWorkspace}
-      />
+      <Suspense fallback={<SubViewFallback />}>
+        <SharedAccessView
+          currentUser={currentUser}
+          activeSharedWorkspace={activeSharedWorkspace}
+          outgoingInvites={outgoingInvites}
+          pendingIncomingInvites={pendingIncomingInvites}
+          acceptedSharedWorkspaces={acceptedSharedWorkspaces}
+          onBack={() => setSettingsView('pro_features')}
+          backLabel={t.settings.backToProFeatures}
+          onGoogleLogin={onGoogleLogin}
+          onSwitchToOwn={onSwitchToOwn}
+          onSwitchToShared={onSwitchToShared}
+          onCreateEmailInvite={onCreateEmailInvite}
+          onCreateCodeInvite={onCreateCodeInvite}
+          onJoinByCode={onJoinByCode}
+          onAcceptInvite={onAcceptInvite}
+          onDeclineInvite={onDeclineInvite}
+          onUpdateInviteRole={onUpdateInviteRole}
+          onRevokeInvite={onRevokeInvite}
+          onDeleteInvite={onDeleteInvite}
+          onLeaveSharedWorkspace={onLeaveSharedWorkspace}
+        />
+      </Suspense>
     );
   }
 

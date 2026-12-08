@@ -218,6 +218,19 @@
         "total": {
           "type": "number"
         },
+        "calcMode": {
+          "type": "string",
+          "description": "Calculation mode for the bazar memo.",
+          "enum": ["items", "cash_count"]
+        },
+        "cashBefore": {
+          "type": "number",
+          "description": "Starting cash amount taken before bazar (cash_count mode)."
+        },
+        "cashAfter": {
+          "type": "number",
+          "description": "Remaining cash amount left after bazar (cash_count mode)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

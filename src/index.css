@@ -4,7 +4,12 @@
 @layer base {
   body {
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans Bengali', ui-sans-serif, sans-serif;
+    background-color: #eef5f0;
     overflow-x: hidden;
+  }
+
+  .dark body {
+    background-color: #020617;
   }
 
   .font-mono-num {
@@ -109,6 +114,23 @@ input[type='number'] {
   animation: neonBorderSpin 2400ms linear infinite;
   backface-visibility: hidden;
   will-change: transform;
+}
+
+@keyframes fabSoftBreathe {
+  0%,
+  100% {
+    opacity: 0.32;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.08);
+  }
+}
+
+.animate-fab-breathe {
+  animation: fabSoftBreathe 4500ms ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 .neon-conic-border {
@@ -643,8 +665,8 @@ input[type='number'] {
 }
 
 .net-worth-card {
-  background: linear-gradient(145deg, #0a192f 0%, #173263 100%);
-  box-shadow: 0 10px 26px rgba(10, 25, 47, 0.24);
+  background: linear-gradient(150deg, #15803d 0%, #14532d 68%, #0d381e 100%);
+  box-shadow: 0 10px 26px rgba(20, 83, 45, 0.24);
   backface-visibility: hidden;
   contain: paint;
 }
@@ -652,27 +674,110 @@ input[type='number'] {
 @media (hover: hover) {
   .net-worth-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 14px 30px rgba(10, 25, 47, 0.34);
+    box-shadow: 0 14px 30px rgba(20, 83, 45, 0.34);
   }
 }
 
 .net-worth-card:active {
   transform: scale(0.98) translateY(0);
-  box-shadow: 0 8px 18px rgba(10, 25, 47, 0.2);
+  box-shadow: 0 8px 18px rgba(20, 83, 45, 0.2);
 }
 
 .net-worth-orb-top {
-  background: radial-gradient(circle, rgba(100, 150, 255, 0.16) 0%, rgba(255, 255, 255, 0) 70%);
+  background: radial-gradient(circle, rgba(134, 239, 172, 0.16) 0%, rgba(255, 255, 255, 0) 70%);
   animation: netWorthOrbFloat 6s ease-in-out infinite;
   will-change: transform;
 }
 
 .net-worth-orb-bottom-neg {
-  background: radial-gradient(circle, rgba(255, 107, 107, 0.1) 0%, rgba(255, 255, 255, 0) 70%);
+  background: radial-gradient(circle, rgba(255, 107, 107, 0.14) 0%, rgba(255, 255, 255, 0) 70%);
 }
 
 .net-worth-orb-bottom-pos {
-  background: radial-gradient(circle, rgba(52, 211, 153, 0.1) 0%, rgba(255, 255, 255, 0) 70%);
+  background: radial-gradient(circle, rgba(110, 231, 183, 0.14) 0%, rgba(255, 255, 255, 0) 70%);
+}
+
+.soft-ring-outer {
+  box-shadow:
+    6px 6px 14px rgba(15, 23, 42, 0.06),
+    -6px -6px 14px rgba(255, 255, 255, 0.95);
+}
+
+.soft-ring-outer-mint {
+  box-shadow:
+    0 0 0 3px rgba(52, 211, 153, 0.16),
+    0 0 16px 2px rgba(16, 185, 129, 0.3),
+    0 6px 14px rgba(21, 128, 61, 0.14);
+}
+
+.soft-ring-outer-red {
+  box-shadow:
+    0 0 0 3px rgba(244, 63, 94, 0.16),
+    0 0 16px 2px rgba(225, 29, 72, 0.3),
+    0 6px 14px rgba(225, 29, 72, 0.14);
+}
+
+.soft-ring-inner {
+  box-shadow:
+    inset 3px 3px 7px rgba(15, 23, 42, 0.05),
+    inset -3px -3px 7px rgba(255, 255, 255, 0.9);
+}
+
+.dark .soft-ring-outer {
+  box-shadow:
+    6px 6px 14px rgba(2, 6, 23, 0.55),
+    -4px -4px 12px rgba(30, 41, 59, 0.45);
+}
+
+.dark .soft-ring-outer-mint {
+  box-shadow:
+    0 0 0 2px rgba(52, 211, 153, 0.22),
+    0 0 18px 2px rgba(16, 185, 129, 0.34),
+    0 6px 14px rgba(2, 6, 23, 0.55);
+}
+
+.dark .soft-ring-outer-red {
+  box-shadow:
+    0 0 0 2px rgba(251, 113, 133, 0.24),
+    0 0 18px 2px rgba(225, 29, 72, 0.38),
+    0 6px 14px rgba(2, 6, 23, 0.55);
+}
+
+.dark .soft-ring-inner {
+  box-shadow:
+    inset 3px 3px 7px rgba(2, 6, 23, 0.55),
+    inset -3px -3px 7px rgba(51, 65, 85, 0.28);
+}
+
+@keyframes ringPop {
+  0% {
+    transform: scale(0.95);
+  }
+  60% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.ring-animate-pop {
+  animation: ringPop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes nudgeCountdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.nudge-countdown-bar {
+  transform-origin: left center;
+  animation: nudgeCountdown 8000ms linear forwards;
+  will-change: transform;
 }
 
 @keyframes goalBarShimmer {
@@ -774,7 +879,9 @@ input[type='number'] {
   .animate-onboard-pct-pop,
   .animate-onboard-fade-in,
   .animate-onboard-fade-soft,
-  .animate-onboard-emoji-pop {
+  .animate-onboard-emoji-pop,
+  .ring-animate-pop,
+  .nudge-countdown-bar {
     animation: none !important;
     transform: none !important;
     opacity: 1 !important;
@@ -797,7 +904,8 @@ input[type='number'] {
   }
 
   .animate-neon-lifecycle,
-  .animate-neon-spin {
+  .animate-neon-spin,
+  .animate-fab-breathe {
     animation: none !important;
     opacity: 0 !important;
   }

@@ -113,7 +113,7 @@ export function getCurrencyIncomePresets(currency: CurrencySymbol): number[] {
 export function getDefaultSampleIncome(currency: CurrencySymbol): number {
   if (currency === '$' || currency === '€' || currency === '£') return 4000;
   if (currency === 'SAR') return 7000;
-  return 40000;
+  return 30000;
 }
 
 /**
