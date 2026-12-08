@@ -76,3 +76,58 @@ export function handleFirestoreError(
   console.error('Firestore Error:', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
+
+/**
+ * With Firestore persistent local cache enabled, write promises (`setDoc`,
+ * `updateDoc`, `deleteDoc`, `batch.commit`) update IndexedDB and local
+ * `onSnapshot` listeners immediately, but do NOT resolve until the remote
+ * server acknowledges the write.
+ *
+ * `commitOfflineSafe` prevents the UI from hanging when offline or on a
+ * stalled ("lie-fi") network while still surfacing fast online rejections.
+ */
+export function commitOfflineSafe(
+  writePromise: Promise<unknown>,
+  operationLabel = 'firestore_write',
+  onlineTimeoutMs = 1500
+): Promise<void> {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline) {
+    void writePromise.catch((err) => {
+      console.error(`[OfflineSync] Deferred ${operationLabel} failed:`, err);
+    });
+    return Promise.resolve();
+  }
+
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  return new Promise<void>((resolve, reject) => {
+    timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    }, onlineTimeoutMs);
+
+    writePromise.then(
+      () => {
+        if (timer !== null) clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      },
+      (err) => {
+        if (timer !== null) clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          reject(err);
+        } else {
+          console.error(`[OfflineSync] Deferred ${operationLabel} failed:`, err);
+        }
+      }
+    );
+  });
+}
+

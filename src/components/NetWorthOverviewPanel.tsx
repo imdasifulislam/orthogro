@@ -375,13 +375,13 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
                         {group.emptyText}
                       </p>
                     ) : (
-                      <div className="space-y-1">
+                      <div className="space-y-2">
                         {group.children.map((ch) => (
                           <button
                             key={ch.key}
                             type="button"
                             onClick={ch.onClick}
-                            className="flex min-h-[36px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-white dark:hover:bg-slate-800/70"
+                            className="flex min-h-[38px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-left text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)] transition-colors hover:border-emerald-300/80 hover:bg-emerald-50/20 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-emerald-700/60 dark:hover:bg-slate-800/80"
                           >
                             <span className="truncate text-slate-600 dark:text-slate-300">
                               {ch.label}
@@ -458,7 +458,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
                   {t.modals.noActiveBorrowed}
                 </p>
               ) : (
-                <div className="space-y-1">
+                <div className="space-y-2">
                   {summary.activeBorrowItems.map(({ tx, due, personName, entryCount }) => (
                     <button
                       key={`borrow-${tx.id}`}
@@ -467,7 +467,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
                         onClose();
                         onInspectDebt(tx);
                       }}
-                      className="flex min-h-[36px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-white dark:hover:bg-slate-800/70"
+                      className="flex min-h-[38px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-left text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)] transition-colors hover:border-rose-300/80 hover:bg-rose-50/20 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-rose-700/60 dark:hover:bg-slate-800/80"
                     >
                       <span className="truncate text-slate-600 dark:text-slate-300">
                         {personName || tx.title || t.dashboard.borrowedPayable}

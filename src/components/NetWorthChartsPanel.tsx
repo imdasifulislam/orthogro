@@ -14,16 +14,19 @@ interface NetWorthChartsPanelProps {
   transactions: Transaction[];
   wallets: string[];
   savingsList: string[];
+  expenseCategories?: string[];
+  incomeCategories?: string[];
+  expenseSubCategories?: Record<string, string[]>;
   walletBalances: Record<string, number>;
   currency: CurrencySymbol;
   onSelectDrilldown?: (type: DrilldownType, key?: string | null) => void;
-  onInspectDebt: (tx: Transaction) => void;
-  onClose: () => void;
+  onInspectDebt?: (tx: Transaction) => void;
+  onClose?: () => void;
 }
 
 type HistoryFilter = 'monthly' | 'yearly' | 'all' | 'custom';
 type HistoryGroup = 'netWorth' | 'wallets' | 'savings' | 'lent' | 'liabilities';
-type DonutMode = 'category' | 'account';
+type CategoryTrendType = 'expense' | 'income';
 
 interface HistoryPoint {
   date: string;
@@ -31,29 +34,46 @@ interface HistoryPoint {
   value: number;
 }
 
-interface DonutSliceItem {
-  id: string;
+interface CategoryTrendPoint {
+  startISO: string;
+  endISO: string;
   label: string;
-  amount: number;
-  color: string;
-  children?: Array<{
-    key: string;
-    label: string;
-    value: number;
-    onClick?: () => void;
-  }>;
-  onClick?: () => void;
+  rangeLabel: string;
+  value: number;
+  count: number;
 }
 
-const ACCOUNT_SLICE_COLORS = [
-  '#147E52', // Deep Emerald
-  '#0284C7', // Ocean Sky
-  '#D97706', // Warm Amber
-  '#7C3AED', // Violet
-  '#0D9488', // Teal
-  '#2563EB', // Cobalt
-  '#64748B', // Slate (Others)
-];
+const CATEGORY_TREND_THEME: Record<
+  CategoryTrendType,
+  {
+    strokeHex: string;
+    strokeDarkClass: string;
+    dotFillClass: string;
+    haloFillClass: string;
+    textClass: string;
+    tabActiveClass: string;
+    chipActiveClass: string;
+  }
+> = {
+  expense: {
+    strokeHex: '#D94848',
+    strokeDarkClass: 'dark:stroke-rose-400',
+    dotFillClass: 'fill-[#D94848] stroke-white dark:fill-rose-400 dark:stroke-slate-900',
+    haloFillClass: 'fill-[#D94848]/18 dark:fill-rose-400/20',
+    textClass: 'text-[#D94848] dark:text-rose-400',
+    tabActiveClass: 'bg-white font-bold text-[#D94848] shadow-xs dark:bg-slate-800 dark:text-rose-400',
+    chipActiveClass: 'border-rose-300 bg-rose-50 font-bold text-[#D94848] dark:border-rose-500/50 dark:bg-rose-950/45 dark:text-rose-300',
+  },
+  income: {
+    strokeHex: '#147E52',
+    strokeDarkClass: 'dark:stroke-emerald-400',
+    dotFillClass: 'fill-[#147E52] stroke-white dark:fill-emerald-400 dark:stroke-slate-900',
+    haloFillClass: 'fill-[#147E52]/18 dark:fill-emerald-400/20',
+    textClass: 'text-[#147E52] dark:text-emerald-400',
+    tabActiveClass: 'bg-white font-bold text-[#147E52] shadow-xs dark:bg-slate-800 dark:text-emerald-400',
+    chipActiveClass: 'border-emerald-300 bg-emerald-50 font-bold text-[#147E52] dark:border-emerald-500/50 dark:bg-emerald-950/45 dark:text-emerald-300',
+  },
+};
 
 const HISTORY_GROUP_THEME: Record<
   HistoryGroup,
@@ -318,11 +338,12 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
   transactions,
   wallets,
   savingsList,
+  expenseCategories = [],
+  incomeCategories = [],
+  expenseSubCategories = {},
   walletBalances,
   currency,
   onSelectDrilldown,
-  onInspectDebt,
-  onClose,
 }) => {
   const { lang, t } = useTranslation();
   const chartGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -336,9 +357,14 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
   const [customEnd, setCustomEnd] = useState<string>(todayISO);
   const [selectedHistoryIdx, setSelectedHistoryIdx] = useState<number | null>(null);
 
-  // Chart 2: Asset Allocation Donut state
-  const [donutMode, setDonutMode] = useState<DonutMode>('category');
-  const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
+  // Chart 2: Category-Based Income & Expense History Trend state
+  const [catTrendType, setCatTrendType] = useState<CategoryTrendType>('expense');
+  const [catTrendCategory, setCatTrendCategory] = useState<string>('__all__');
+  const [catTrendSubCategory, setCatTrendSubCategory] = useState<string>('__all__');
+  const [catTrendFilter, setCatTrendFilter] = useState<HistoryFilter>('monthly');
+  const [catCustomStart, setCatCustomStart] = useState<string>(() => getSixMonthsAgoISO(todayISO));
+  const [catCustomEnd, setCatCustomEnd] = useState<string>(todayISO);
+  const [selectedCatIdx, setSelectedCatIdx] = useState<number | null>(null);
 
   // ==================== 1. HISTORY TREND CHART DATA ====================
   const earliestTxDate = useMemo(() => {
@@ -615,189 +641,399 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
     { id: 'custom', label: t.common.custom },
   ];
 
-  // ==================== 2. ASSET ALLOCATION DONUT DATA ====================
-  const donutSlices = useMemo<DonutSliceItem[]>(() => {
-    if (donutMode === 'category') {
-      const slices: DonutSliceItem[] = [];
+  // ==================== 2. CATEGORY INCOME & EXPENSE TREND DATA ====================
+  const categoryOptions = useMemo<Array<{ id: string; label: string }>>(() => {
+    const baseList = catTrendType === 'expense' ? expenseCategories : incomeCategories;
+    const seen = new Set<string>();
+    const names: string[] = [];
 
-      if (summary.availableCashBalance > 0) {
-        slices.push({
-          id: 'cat_wallets',
-          label: t.modals.walletsAndCash,
-          amount: summary.availableCashBalance,
-          color: '#147E52',
-          children: wallets
-            .map((w) => ({
-              key: `w-${w}`,
-              label: w,
-              value: walletBalances[w] || 0,
-              onClick: onSelectDrilldown ? () => onSelectDrilldown('wallet', w) : undefined,
-            }))
-            .sort((a, b) => b.value - a.value),
-        });
-      }
+    const addUnique = (raw?: string) => {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      names.push(trimmed);
+    };
 
-      if (summary.totalSavings > 0) {
-        slices.push({
-          id: 'cat_savings',
-          label: t.dashboard.savingsInvestments,
-          amount: summary.totalSavings,
-          color: '#0284C7',
-          children: savingsList
-            .map((s) => ({
-              key: `s-${s}`,
-              label: s,
-              value: walletBalances[s] || 0,
-              onClick: onSelectDrilldown ? () => onSelectDrilldown('wallet', s) : undefined,
-            }))
-            .sort((a, b) => b.value - a.value),
-        });
-      }
-
-      if (summary.totalLend > 0) {
-        slices.push({
-          id: 'cat_lent',
-          label: t.dashboard.lentReceivable,
-          amount: summary.totalLend,
-          color: '#D97706',
-          children: summary.activeLendItems.map(({ tx, due, personName, entryCount }) => ({
-            key: `l-${tx.id}`,
-            label:
-              entryCount && entryCount > 1
-                ? `${personName || tx.title || t.dashboard.lentReceivable} (${entryCount})`
-                : personName || tx.title || t.dashboard.lentReceivable,
-            value: due,
-            onClick: () => {
-              onClose();
-              onInspectDebt(tx);
-            },
-          })),
-        });
-      }
-
-      return slices;
-    }
-
-    const rawItems: Array<{
-      id: string;
-      label: string;
-      amount: number;
-      onClick?: () => void;
-    }> = [];
-
-    wallets.forEach((w) => {
-      const bal = walletBalances[w] || 0;
-      if (bal > 0) {
-        rawItems.push({
-          id: `acc_w_${w}`,
-          label: w,
-          amount: bal,
-          onClick: onSelectDrilldown ? () => onSelectDrilldown('wallet', w) : undefined,
-        });
+    baseList.forEach((c) => addUnique(c));
+    transactions.forEach((tx) => {
+      if (tx.type === catTrendType && tx.category) {
+        addUnique(tx.category);
       }
     });
-
-    savingsList.forEach((s) => {
-      const bal = walletBalances[s] || 0;
-      if (bal > 0) {
-        rawItems.push({
-          id: `acc_s_${s}`,
-          label: s,
-          amount: bal,
-          onClick: onSelectDrilldown ? () => onSelectDrilldown('wallet', s) : undefined,
-        });
-      }
-    });
-
-    if (summary.totalLend > 0) {
-      rawItems.push({
-        id: 'acc_lent_total',
-        label: t.dashboard.lentReceivable,
-        amount: summary.totalLend,
-        onClick: onSelectDrilldown ? () => onSelectDrilldown('lend', null) : undefined,
-      });
-    }
-
-    rawItems.sort((a, b) => b.amount - a.amount);
-
-    const MAX_NAMED = 6;
-    if (rawItems.length <= MAX_NAMED) {
-      return rawItems.map((item, idx) => ({
-        ...item,
-        color: ACCOUNT_SLICE_COLORS[idx % ACCOUNT_SLICE_COLORS.length],
-      }));
-    }
-
-    const head = rawItems.slice(0, MAX_NAMED - 1);
-    const tail = rawItems.slice(MAX_NAMED - 1);
-    const othersSum = tail.reduce((acc, item) => acc + item.amount, 0);
 
     return [
-      ...head.map((item, idx) => ({
-        ...item,
-        color: ACCOUNT_SLICE_COLORS[idx % ACCOUNT_SLICE_COLORS.length],
-      })),
       {
-        id: 'acc_others',
-        label: t.modals.othersSliceLabel,
-        amount: othersSum,
-        color: ACCOUNT_SLICE_COLORS[ACCOUNT_SLICE_COLORS.length - 1],
-        children: tail.map((it) => ({
-          key: it.id,
-          label: it.label,
-          value: it.amount,
-          onClick: it.onClick,
-        })),
+        id: '__all__',
+        label: catTrendType === 'expense' ? t.modals.chartAllExpenses : t.modals.chartAllIncome,
       },
+      ...names.map((name) => ({ id: name, label: name })),
     ];
   }, [
-    donutMode,
-    summary.availableCashBalance,
-    summary.totalSavings,
-    summary.totalLend,
-    summary.activeLendItems,
-    wallets,
-    savingsList,
-    walletBalances,
-    onSelectDrilldown,
-    onInspectDebt,
-    onClose,
-    t.modals.walletsAndCash,
-    t.modals.othersSliceLabel,
-    t.dashboard.savingsInvestments,
-    t.dashboard.lentReceivable,
+    catTrendType,
+    expenseCategories,
+    incomeCategories,
+    transactions,
+    t.modals.chartAllExpenses,
+    t.modals.chartAllIncome,
   ]);
 
-  const totalDonutAmount = useMemo(
-    () => donutSlices.reduce((sum, s) => sum + s.amount, 0),
-    [donutSlices]
-  );
+  const effectiveCatCategory = useMemo(() => {
+    if (catTrendCategory === '__all__') return '__all__';
+    const matched = categoryOptions.find(
+      (opt) => opt.id.toLowerCase() === catTrendCategory.toLowerCase()
+    );
+    return matched ? matched.id : '__all__';
+  }, [catTrendCategory, categoryOptions]);
 
-  const activeDonutSlice = useMemo(
-    () => donutSlices.find((s) => s.id === selectedSliceId) || null,
-    [donutSlices, selectedSliceId]
-  );
+  const subCategoryOptions = useMemo<Array<{ id: string; label: string }>>(() => {
+    if (catTrendType !== 'expense' || effectiveCatCategory === '__all__') return [];
+    const seen = new Set<string>();
+    const subs: string[] = [];
 
-  const donutRadius = 64;
-  const donutCircumference = 2 * Math.PI * donutRadius;
-  const donutSegments = useMemo(() => {
-    if (totalDonutAmount <= 0) return [];
-    const gapPx = donutSlices.length > 1 ? 3.5 : 0;
-    let cumulativeFraction = 0;
+    const addUnique = (raw?: string) => {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      subs.push(trimmed);
+    };
 
-    return donutSlices.map((slice) => {
-      const fraction = slice.amount / totalDonutAmount;
-      const arcLength = Math.max(0, fraction * donutCircumference - gapPx);
-      const dashOffset = -cumulativeFraction * donutCircumference;
-      cumulativeFraction += fraction;
-      return {
-        ...slice,
-        pct: fraction * 100,
-        dashArray: `${arcLength} ${donutCircumference - arcLength}`,
-        dashOffset,
-      };
+    const configuredEntry = Object.entries(expenseSubCategories).find(
+      ([parent]) => parent.trim().toLowerCase() === effectiveCatCategory.trim().toLowerCase()
+    );
+    if (configuredEntry && Array.isArray(configuredEntry[1])) {
+      configuredEntry[1].forEach((s) => addUnique(s));
+    }
+
+    transactions.forEach((tx) => {
+      if (
+        tx.type === 'expense' &&
+        (tx.category || '').trim().toLowerCase() === effectiveCatCategory.trim().toLowerCase() &&
+        tx.subCategory
+      ) {
+        addUnique(tx.subCategory);
+      }
     });
-  }, [donutSlices, totalDonutAmount, donutCircumference]);
+
+    if (subs.length === 0) return [];
+    return [
+      { id: '__all__', label: t.modals.chartAllSubCategories },
+      ...subs.map((sub) => ({ id: sub, label: sub })),
+    ];
+  }, [
+    catTrendType,
+    effectiveCatCategory,
+    expenseSubCategories,
+    transactions,
+    t.modals.chartAllSubCategories,
+  ]);
+
+  const effectiveCatSubCategory = useMemo(() => {
+    if (catTrendSubCategory === '__all__' || subCategoryOptions.length === 0) return '__all__';
+    const matched = subCategoryOptions.find(
+      (opt) => opt.id.toLowerCase() === catTrendSubCategory.toLowerCase()
+    );
+    return matched ? matched.id : '__all__';
+  }, [catTrendSubCategory, subCategoryOptions]);
+
+  const activeCatTargetLabel = useMemo(() => {
+    if (effectiveCatCategory === '__all__') {
+      return catTrendType === 'expense' ? t.modals.chartAllExpenses : t.modals.chartAllIncome;
+    }
+    if (effectiveCatSubCategory !== '__all__') {
+      return `${effectiveCatCategory} › ${effectiveCatSubCategory}`;
+    }
+    return effectiveCatCategory;
+  }, [
+    effectiveCatCategory,
+    effectiveCatSubCategory,
+    catTrendType,
+    t.modals.chartAllExpenses,
+    t.modals.chartAllIncome,
+  ]);
+
+  const matchingCategoryTransactions = useMemo(() => {
+    const catLower = effectiveCatCategory.trim().toLowerCase();
+    const subLower = effectiveCatSubCategory.trim().toLowerCase();
+    return transactions.filter((tx) => {
+      if (tx.type !== catTrendType) return false;
+      if (!tx.rawDate) return false;
+      if (effectiveCatCategory !== '__all__') {
+        if ((tx.category || '').trim().toLowerCase() !== catLower) return false;
+        if (catTrendType === 'expense' && effectiveCatSubCategory !== '__all__') {
+          if ((tx.subCategory || '').trim().toLowerCase() !== subLower) return false;
+        }
+      }
+      return true;
+    });
+  }, [transactions, catTrendType, effectiveCatCategory, effectiveCatSubCategory]);
+
+  const earliestCategoryTxDate = useMemo(() => {
+    let minDate = '';
+    matchingCategoryTransactions.forEach((tx) => {
+      const d = tx.rawDate || '';
+      if (d && (!minDate || d < minDate)) minDate = d;
+    });
+    return minDate || earliestTxDate;
+  }, [matchingCategoryTransactions, earliestTxDate]);
+
+  const { catRangeLabel, catTrendPoints } = useMemo((): {
+    catRangeLabel: string;
+    catTrendPoints: CategoryTrendPoint[];
+  } => {
+    const now = parseLocalDate(todayISO) || new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+
+    const aggregateBucket = (
+      startISO: string,
+      endISO: string,
+      label: string,
+      rangeLabel: string
+    ): CategoryTrendPoint => {
+      let value = 0;
+      let count = 0;
+      matchingCategoryTransactions.forEach((tx) => {
+        const d = tx.rawDate || '';
+        if (d >= startISO && d <= endISO) {
+          value += Number(tx.amount) || 0;
+          count += 1;
+        }
+      });
+      return {
+        startISO,
+        endISO,
+        label,
+        rangeLabel,
+        value: Number(value.toPrecision(12)),
+        count,
+      };
+    };
+
+    if (catTrendFilter === 'monthly') {
+      const pts: CategoryTrendPoint[] = [];
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date(currentYear, currentMonth - i, 1);
+        const startISO = toISODate(d);
+        const endISO = i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
+        pts.push(
+          aggregateBucket(
+            startISO,
+            endISO,
+            formatShortMonth(startISO, lang),
+            formatShortMonthYear(startISO, lang)
+          )
+        );
+      }
+      return { catRangeLabel: t.modals.lastSixMonths, catTrendPoints: pts };
+    }
+
+    if (catTrendFilter === 'yearly') {
+      const earliestYear = Number(earliestCategoryTxDate.slice(0, 4)) || currentYear;
+      const startYear = Math.max(currentYear - 5, Math.min(earliestYear, currentYear - 3));
+      const pts: CategoryTrendPoint[] = [];
+      for (let y = startYear; y <= currentYear; y++) {
+        const startISO = `${y}-01-01`;
+        const endISO = y === currentYear ? todayISO : `${y}-12-31`;
+        pts.push(aggregateBucket(startISO, endISO, String(y), String(y)));
+      }
+      return { catRangeLabel: t.modals.yearlyTrend, catTrendPoints: pts };
+    }
+
+    if (catTrendFilter === 'all') {
+      const startDt =
+        parseLocalDate(earliestCategoryTxDate) || new Date(currentYear, currentMonth - 5, 1);
+      const monthsDiff = Math.max(
+        0,
+        (currentYear - startDt.getFullYear()) * 12 + (currentMonth - startDt.getMonth())
+      );
+
+      if (monthsDiff <= 5) {
+        const pts: CategoryTrendPoint[] = [];
+        for (let i = 5; i >= 0; i--) {
+          const d = new Date(currentYear, currentMonth - i, 1);
+          const startISO = toISODate(d);
+          const endISO = i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
+          pts.push(
+            aggregateBucket(
+              startISO,
+              endISO,
+              formatShortMonth(startISO, lang),
+              formatShortMonthYear(startISO, lang)
+            )
+          );
+        }
+        return { catRangeLabel: t.common.allTime, catTrendPoints: pts };
+      }
+
+      const totalMonths = monthsDiff + 1;
+      const targetCount = Math.min(7, totalMonths);
+      const pts: CategoryTrendPoint[] = [];
+      for (let idx = 0; idx < targetCount; idx++) {
+        const startOff = Math.floor((idx * totalMonths) / targetCount);
+        const endOff = Math.floor(((idx + 1) * totalMonths) / targetCount) - 1;
+        const startD = new Date(startDt.getFullYear(), startDt.getMonth() + startOff, 1);
+        const endD = new Date(startDt.getFullYear(), startDt.getMonth() + endOff, 1);
+        const startISO = toISODate(startD);
+        const isLast = idx === targetCount - 1;
+        const endISO = isLast ? todayISO : getMonthEndISO(endD.getFullYear(), endD.getMonth());
+        const isSingleMonth = startOff === endOff;
+        const label = isSingleMonth
+          ? monthsDiff > 11
+            ? formatShortMonthYear(startISO, lang)
+            : formatShortMonth(startISO, lang)
+          : formatShortMonthYear(endISO, lang);
+        const rangeLabel = isSingleMonth
+          ? formatShortMonthYear(startISO, lang)
+          : `${formatShortMonthYear(startISO, lang)} – ${formatShortMonthYear(endISO, lang)}`;
+        pts.push(aggregateBucket(startISO, endISO, label, rangeLabel));
+      }
+      return { catRangeLabel: t.common.allTime, catTrendPoints: pts };
+    }
+
+    const safeStart =
+      catCustomStart && catCustomEnd && catCustomStart <= catCustomEnd
+        ? catCustomStart
+        : catCustomEnd || todayISO;
+    const safeEnd =
+      catCustomStart && catCustomEnd && catCustomStart <= catCustomEnd
+        ? catCustomEnd
+        : catCustomStart || todayISO;
+    const startDt = parseLocalDate(safeStart) || now;
+    const endDt = parseLocalDate(safeEnd) || now;
+    const diffDays = Math.max(
+      0,
+      Math.round((endDt.getTime() - startDt.getTime()) / (1000 * 60 * 60 * 24))
+    );
+
+    const pts: CategoryTrendPoint[] = [];
+    if (diffDays === 0) {
+      const lbl = formatShortDayMonth(safeEnd, lang);
+      pts.push(aggregateBucket(safeStart, safeEnd, lbl, formatDisplayDate(safeEnd, lang)));
+    } else {
+      const totalDays = diffDays + 1;
+      const steps = Math.min(6, totalDays);
+      for (let i = 0; i < steps; i++) {
+        const startDayOff = Math.floor((i * totalDays) / steps);
+        const endDayOff = Math.floor(((i + 1) * totalDays) / steps) - 1;
+        const dStart = new Date(
+          startDt.getFullYear(),
+          startDt.getMonth(),
+          startDt.getDate() + startDayOff
+        );
+        const dEnd = new Date(
+          startDt.getFullYear(),
+          startDt.getMonth(),
+          startDt.getDate() + endDayOff
+        );
+        const startISO = i === 0 ? safeStart : toISODate(dStart);
+        const endISO = i === steps - 1 ? safeEnd : toISODate(dEnd);
+        const isSingleDay = startISO === endISO;
+        const label =
+          diffDays > 180
+            ? formatShortMonthYear(endISO, lang)
+            : formatShortDayMonth(endISO, lang);
+        const rangeLabel = isSingleDay
+          ? formatDisplayDate(endISO, lang)
+          : `${formatShortDayMonth(startISO, lang)} – ${formatShortDayMonth(endISO, lang)}`;
+        pts.push(aggregateBucket(startISO, endISO, label, rangeLabel));
+      }
+    }
+
+    return {
+      catRangeLabel: `${formatShortDayMonth(safeStart, lang)} – ${formatShortDayMonth(safeEnd, lang)}`,
+      catTrendPoints: pts,
+    };
+  }, [
+    catTrendFilter,
+    catCustomStart,
+    catCustomEnd,
+    todayISO,
+    earliestCategoryTxDate,
+    matchingCategoryTransactions,
+    lang,
+    t.modals.lastSixMonths,
+    t.modals.yearlyTrend,
+    t.common.allTime,
+  ]);
+
+  const catSummaryStats = useMemo(() => {
+    const total = catTrendPoints.reduce((acc, pt) => acc + pt.value, 0);
+    const totalEntries = catTrendPoints.reduce((acc, pt) => acc + pt.count, 0);
+    const avg = catTrendPoints.length > 0 ? total / catTrendPoints.length : 0;
+    let peakPoint: CategoryTrendPoint | null = null;
+    catTrendPoints.forEach((pt) => {
+      if (!peakPoint || pt.value > peakPoint.value) {
+        peakPoint = pt;
+      }
+    });
+    return {
+      total: Number(total.toPrecision(12)),
+      avg: Number(avg.toPrecision(12)),
+      totalEntries,
+      peakPoint: peakPoint as CategoryTrendPoint | null,
+    };
+  }, [catTrendPoints]);
+
+  const catGeometry = useMemo(() => {
+    const width = 360;
+    const height = 140;
+    const padX = 16;
+    const padY = 18;
+
+    const values = catTrendPoints.map((p) => p.value);
+    const maxVal = values.length > 0 ? Math.max(...values, 0) : 0;
+
+    const coords = catTrendPoints.map((pt, idx) => {
+      const x =
+        catTrendPoints.length <= 1
+          ? width / 2
+          : padX + (idx / (catTrendPoints.length - 1)) * (width - padX * 2);
+      const y =
+        maxVal <= 0
+          ? height - padY
+          : height - padY - (pt.value / maxVal) * (height - padY * 2);
+      return { ...pt, x, y };
+    });
+
+    const linePath = coords
+      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+      .join(' ');
+
+    const areaPath =
+      coords.length > 1 && maxVal > 0
+        ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${height - padY} L ${coords[0].x.toFixed(1)} ${height - padY} Z`
+        : '';
+
+    return { width, height, padX, padY, coords, linePath, areaPath, maxVal };
+  }, [catTrendPoints]);
+
+  const activeCatIdx =
+    selectedCatIdx !== null && selectedCatIdx < catGeometry.coords.length
+      ? selectedCatIdx
+      : catGeometry.coords.length - 1;
+  const activeCatPoint = catGeometry.coords[activeCatIdx] || null;
+  const catTheme = CATEGORY_TREND_THEME[catTrendType];
+
+  const handleOpenCategoryDrilldown = () => {
+    if (!onSelectDrilldown) return;
+    if (catTrendType === 'expense') {
+      if (effectiveCatCategory === '__all__') {
+        onSelectDrilldown('expense', null);
+      } else {
+        onSelectDrilldown('expense_category', effectiveCatCategory);
+      }
+      return;
+    }
+    if (effectiveCatCategory === '__all__') {
+      onSelectDrilldown('income', null);
+    } else {
+      onSelectDrilldown('income_category', effectiveCatCategory);
+    }
+  };
 
   return (
     <div className="no-scrollbar min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5 pb-1">
@@ -1081,39 +1317,73 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
         </div>
       </section>
 
-      {/* ==================== 2. ASSET ALLOCATION DONUT CHART ==================== */}
+      {/* ==================== 2. CATEGORY INCOME & EXPENSE HISTORY TREND ==================== */}
       <section className="rounded-[18px] border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           <h4 className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
-            {t.modals.assetAllocationTitle}
+            {t.modals.categoryTrendTitle}
           </h4>
+          <span className="shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            {catRangeLabel}
+          </span>
+        </div>
 
-          <div
-            role="tablist"
-            aria-label={t.modals.assetAllocationTitle}
-            className="inline-flex shrink-0 items-center rounded-lg border border-slate-200/80 bg-[#F7FAF8] p-0.5 dark:border-slate-800 dark:bg-slate-950/70"
-          >
-            {(
-              [
-                { id: 'category' as const, label: t.modals.byCategoryToggle },
-                { id: 'account' as const, label: t.modals.byAccountToggle },
-              ]
-            ).map((opt) => {
-              const isActive = donutMode === opt.id;
+        {/* Expense | Income Segmented Switcher */}
+        <div
+          role="tablist"
+          aria-label={t.modals.categoryTrendTitle}
+          className="mb-2.5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200/80 bg-[#F7FAF8] p-1 dark:border-slate-800 dark:bg-slate-950/70"
+        >
+          {(
+            [
+              { id: 'expense' as const, label: t.common.expense },
+              { id: 'income' as const, label: t.common.income },
+            ]
+          ).map((tab) => {
+            const isActive = catTrendType === tab.id;
+            const tabTheme = CATEGORY_TREND_THEME[tab.id];
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setCatTrendType(tab.id);
+                  setCatTrendCategory('__all__');
+                  setCatTrendSubCategory('__all__');
+                  setSelectedCatIdx(null);
+                }}
+                className={`min-h-[34px] cursor-pointer whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
+                  isActive
+                    ? tabTheme.tabActiveClass
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Category Selector Strip */}
+        {categoryOptions.length > 1 && (
+          <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {categoryOptions.map((opt) => {
+              const isSelected = effectiveCatCategory === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
-                  role="tab"
-                  aria-selected={isActive}
                   onClick={() => {
-                    setDonutMode(opt.id);
-                    setSelectedSliceId(null);
+                    setCatTrendCategory(opt.id);
+                    setCatTrendSubCategory('__all__');
+                    setSelectedCatIdx(null);
                   }}
-                  className={`min-h-[28px] cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all ${
-                    isActive
-                      ? 'bg-white font-bold text-[#146C43] shadow-xs dark:bg-slate-800 dark:text-emerald-400'
-                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  className={`min-h-[30px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
+                    isSelected
+                      ? catTheme.chipActiveClass
+                      : 'border-slate-200/85 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700'
                   }`}
                 >
                   {opt.label}
@@ -1121,171 +1391,287 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
               );
             })}
           </div>
+        )}
+
+        {/* Sub-category Selector Strip (Expense Categories with Sub-categories) */}
+        {subCategoryOptions.length > 1 && (
+          <div className="no-scrollbar mb-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {subCategoryOptions.map((sub) => {
+              const isSelected = effectiveCatSubCategory === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => {
+                    setCatTrendSubCategory(sub.id);
+                    setSelectedCatIdx(null);
+                  }}
+                  className={`min-h-[28px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
+                    isSelected
+                      ? catTheme.chipActiveClass
+                      : 'border-slate-200/75 bg-[#F8FAF9] text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 4-Option Time Period Filter Bar */}
+        <div
+          role="tablist"
+          aria-label={t.modals.selectTimePeriod}
+          className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-slate-200/80 bg-[#F7FAF8] p-1 dark:border-slate-800 dark:bg-slate-950/70"
+        >
+          {historyFilterTabs.map((tab) => {
+            const isActive = catTrendFilter === tab.id;
+            return (
+              <button
+                key={`cat-filter-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setCatTrendFilter(tab.id);
+                  setSelectedCatIdx(null);
+                }}
+                className={`min-h-[32px] cursor-pointer whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
+                  isActive
+                    ? catTheme.tabActiveClass
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="block truncate">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {totalDonutAmount <= 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-[#F8FAF9] px-4 py-8 text-center dark:border-slate-800 dark:bg-slate-950/50">
-            <div className="h-24 w-24 rounded-full border-[14px] border-slate-200/80 dark:border-slate-800" />
-            <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t.modals.noPositiveAssetsYet}
-            </p>
+        {/* Custom Date Range Pickers */}
+        {catTrendFilter === 'custom' && (
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <span>{t.modals.startDateLabel}</span>
+              <input
+                type="date"
+                value={catCustomStart}
+                max={catCustomEnd || todayISO}
+                onChange={(e) => {
+                  setCatCustomStart(e.target.value);
+                  setSelectedCatIdx(null);
+                }}
+                className="min-h-[36px] rounded-lg border border-slate-200 bg-[#F7FAF8] px-2 py-1.5 text-xs font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <span>{t.modals.endDateLabel}</span>
+              <input
+                type="date"
+                value={catCustomEnd}
+                min={catCustomStart || undefined}
+                max={todayISO}
+                onChange={(e) => {
+                  setCatCustomEnd(e.target.value);
+                  setSelectedCatIdx(null);
+                }}
+                className="min-h-[36px] rounded-lg border border-slate-200 bg-[#F7FAF8] px-2 py-1.5 text-xs font-medium text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </label>
           </div>
-        ) : (
-          <>
-            <div className="relative mx-auto flex h-[182px] w-[182px] items-center justify-center">
-              <svg
-                viewBox="0 0 180 180"
-                role="img"
-                aria-label={t.modals.assetAllocationTitle}
-                className="h-full w-full -rotate-90 overflow-visible"
+        )}
+
+        {/* Period Summary Strip (Unboxed Tabular Metrics with Hairline Dividers) */}
+        <div className="mb-3 grid grid-cols-3 divide-x divide-slate-200/80 border-y border-slate-200/75 py-2 dark:divide-slate-800 dark:border-slate-800">
+          <div className="pr-2">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+              {t.modals.chartPeriodTotal}
+            </div>
+            <div
+              className={`font-mono-num mt-0.5 truncate text-xs font-bold tabular-nums ${catTheme.textClass}`}
+            >
+              {formatMoney(catSummaryStats.total, currency)}
+            </div>
+          </div>
+          <div className="px-2">
+            <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+              {t.modals.chartPeriodAvg}
+            </div>
+            <div className="font-mono-num mt-0.5 truncate text-xs font-bold tabular-nums text-[#102A43] dark:text-slate-100">
+              {formatMoney(catSummaryStats.avg, currency)}
+            </div>
+          </div>
+          <div className="pl-2">
+            <div className="truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
+              {t.modals.chartPeriodPeak}
+              {catSummaryStats.peakPoint && catSummaryStats.peakPoint.value > 0
+                ? ` · ${catSummaryStats.peakPoint.label}`
+                : ''}
+            </div>
+            <div className="font-mono-num mt-0.5 truncate text-xs font-bold tabular-nums text-[#102A43] dark:text-slate-100">
+              {formatMoney(catSummaryStats.peakPoint?.value || 0, currency)}
+            </div>
+          </div>
+        </div>
+
+        {/* Interactive SVG Area + Line Chart */}
+        <div className="rounded-xl border border-slate-200/75 bg-[#F8FAF9] p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+            <span className="truncate text-slate-500 dark:text-slate-400">
+              {activeCatPoint
+                ? `${activeCatTargetLabel} · ${activeCatPoint.rangeLabel}${
+                    activeCatPoint.count > 0
+                      ? ` · ${activeCatPoint.count} ${
+                          activeCatPoint.count === 1
+                            ? t.modals.chartEntryShort
+                            : t.modals.chartEntriesShort
+                        }`
+                      : ''
+                  }`
+                : t.modals.tapPointToInspect}
+            </span>
+            {activeCatPoint && (
+              <strong
+                className={`font-mono-num shrink-0 font-bold tabular-nums ${catTheme.textClass}`}
               >
-                <circle
-                  cx="90"
-                  cy="90"
-                  r={donutRadius}
-                  fill="none"
-                  strokeWidth="20"
-                  className="stroke-slate-100 dark:stroke-slate-800/80"
-                />
+                {formatMoney(activeCatPoint.value, currency)}
+              </strong>
+            )}
+          </div>
 
-                {donutSegments.map((seg) => {
-                  const isSelected = selectedSliceId === seg.id;
-                  const hasOtherSelection = selectedSliceId !== null && !isSelected;
+          <svg
+            viewBox={`0 0 ${catGeometry.width} ${catGeometry.height}`}
+            role="img"
+            aria-label={`${t.modals.categoryTrendTitle} — ${activeCatTargetLabel}`}
+            className="block h-[136px] w-full overflow-visible"
+          >
+            <defs>
+              <linearGradient
+                id={`cat-area-${chartGradId}-${catTrendType}`}
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="1"
+              >
+                <stop offset="0%" stopColor={catTheme.strokeHex} stopOpacity="0.24" />
+                <stop offset="100%" stopColor={catTheme.strokeHex} stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
 
-                  return (
-                    <circle
-                      key={seg.id}
-                      cx="90"
-                      cy="90"
-                      r={donutRadius}
-                      fill="none"
-                      stroke={seg.color}
-                      strokeWidth={isSelected ? 24 : 20}
-                      strokeDasharray={seg.dashArray}
-                      strokeDashoffset={seg.dashOffset}
-                      strokeLinecap="butt"
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`${seg.label}: ${formatMoney(seg.amount, currency)} (${seg.pct.toFixed(1)}%)`}
-                      onClick={() =>
-                        setSelectedSliceId((prev) => (prev === seg.id ? null : seg.id))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedSliceId((prev) => (prev === seg.id ? null : seg.id));
-                        }
-                      }}
-                      className={`cursor-pointer outline-none transition-all duration-300 ${
-                        hasOtherSelection ? 'opacity-35' : 'opacity-100'
-                      }`}
-                    />
-                  );
-                })}
-              </svg>
+            <line
+              x1={catGeometry.padX}
+              y1={catGeometry.height - catGeometry.padY}
+              x2={catGeometry.width - catGeometry.padX}
+              y2={catGeometry.height - catGeometry.padY}
+              className="stroke-slate-300/80 dark:stroke-slate-700/80"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+            />
 
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-                {activeDonutSlice ? (
-                  <>
-                    <span className="max-w-[104px] truncate text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                      {activeDonutSlice.label}
-                    </span>
-                    <span className="font-mono-num mt-0.5 max-w-[112px] truncate text-[15px] font-extrabold tracking-tight tabular-nums text-[#102A43] dark:text-slate-100">
-                      {formatMoney(activeDonutSlice.amount, currency)}
-                    </span>
-                    <span
-                      className="font-mono-num mt-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums text-white"
-                      style={{ backgroundColor: activeDonutSlice.color }}
-                    >
-                      {((activeDonutSlice.amount / totalDonutAmount) * 100).toFixed(1)}%
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
-                      {t.modals.totalAssetsLabel}
-                    </span>
-                    <span className="font-mono-num mt-0.5 max-w-[112px] truncate text-[16px] font-extrabold tracking-tight tabular-nums text-[#102A43] dark:text-slate-100">
-                      {formatMoney(totalDonutAmount, currency)}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
+            {catGeometry.areaPath && (
+              <path
+                d={catGeometry.areaPath}
+                fill={`url(#cat-area-${chartGradId}-${catTrendType})`}
+              />
+            )}
 
-            <p className="mt-1 mb-2.5 text-center text-[11px] text-slate-400 dark:text-slate-500">
-              {t.modals.tapSliceToInspect}
+            {catGeometry.linePath && (
+              <path
+                d={catGeometry.linePath}
+                fill="none"
+                stroke={catTheme.strokeHex}
+                className={catTheme.strokeDarkClass}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+
+            {activeCatPoint && (
+              <line
+                x1={activeCatPoint.x}
+                y1={activeCatPoint.y}
+                x2={activeCatPoint.x}
+                y2={catGeometry.height - catGeometry.padY}
+                stroke={catTheme.strokeHex}
+                className={`opacity-25 ${catTheme.strokeDarkClass}`}
+                strokeWidth="1"
+                strokeDasharray="2 2"
+              />
+            )}
+
+            {catGeometry.coords.map((pt, idx) => {
+              const isSelected = idx === activeCatIdx;
+              return (
+                <g
+                  key={`cat-pt-${pt.startISO}-${idx}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${pt.rangeLabel}: ${formatMoney(pt.value, currency)}`}
+                  onClick={() => setSelectedCatIdx(idx)}
+                  onMouseEnter={() => setSelectedCatIdx(idx)}
+                  onFocus={() => setSelectedCatIdx(idx)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedCatIdx(idx);
+                    }
+                  }}
+                  className="cursor-pointer outline-none"
+                >
+                  <circle cx={pt.x} cy={pt.y} r="15" fill="transparent" />
+                  {isSelected && (
+                    <circle cx={pt.x} cy={pt.y} r="8.5" className={catTheme.haloFillClass} />
+                  )}
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={isSelected ? '5' : '3.8'}
+                    className={catTheme.dotFillClass}
+                    strokeWidth="2"
+                  />
+                </g>
+              );
+            })}
+          </svg>
+
+          <div className="mt-1.5 flex items-center justify-between px-0.5 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+            {catGeometry.coords.map((pt, idx) => (
+              <button
+                key={`cat-lbl-${pt.startISO}-${idx}`}
+                type="button"
+                onClick={() => setSelectedCatIdx(idx)}
+                className={`cursor-pointer truncate px-0.5 transition-colors ${
+                  idx === activeCatIdx
+                    ? `font-bold ${catTheme.textClass}`
+                    : 'hover:text-slate-600 dark:hover:text-slate-300'
+                }`}
+              >
+                {pt.label}
+              </button>
+            ))}
+          </div>
+
+          {catSummaryStats.totalEntries === 0 && (
+            <p className="mt-2 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
+              {t.modals.chartNoCategoryActivity}
             </p>
+          )}
+        </div>
 
-            <div className="space-y-1.5">
-              {donutSegments.map((seg) => {
-                const isSelected = selectedSliceId === seg.id;
-                return (
-                  <div
-                    key={`leg-${seg.id}`}
-                    className={`overflow-hidden rounded-xl border transition-colors ${
-                      isSelected
-                        ? 'border-[#147E52]/45 bg-[#F2F8F5] dark:border-emerald-500/45 dark:bg-emerald-950/25'
-                        : 'border-slate-200/75 bg-[#F8FAF9] hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/55 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedSliceId((prev) => (prev === seg.id ? null : seg.id))
-                      }
-                      className="flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: seg.color }}
-                        />
-                        <span className="truncate text-xs font-bold text-[#102A43] dark:text-slate-100">
-                          {seg.label}
-                        </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-2">
-                        <span className="font-mono-num text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                          {seg.pct.toFixed(1)}%
-                        </span>
-                        <span className="font-mono-num text-xs font-bold tabular-nums text-[#102A43] dark:text-slate-100">
-                          {formatMoney(seg.amount, currency)}
-                        </span>
-                      </span>
-                    </button>
-
-                    {isSelected && seg.children && seg.children.length > 0 && (
-                      <div className="border-t border-dashed border-slate-200/90 px-3 py-1.5 dark:border-slate-800">
-                        {seg.children.map((ch) => (
-                          <button
-                            key={ch.key}
-                            type="button"
-                            onClick={ch.onClick}
-                            disabled={!ch.onClick}
-                            className="flex min-h-[34px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-white disabled:cursor-default dark:hover:bg-slate-800/70"
-                          >
-                            <span className="truncate text-slate-600 dark:text-slate-300">
-                              {ch.label}
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1">
-                              <span className="font-mono-num font-semibold tabular-nums text-[#102A43] dark:text-slate-100">
-                                {formatMoney(ch.value, currency)}
-                              </span>
-                              {ch.onClick && (
-                                <ChevronRight className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
-                              )}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
+        {/* Drilldown Link to View Raw Transactions */}
+        {onSelectDrilldown && (
+          <div className="mt-2.5 flex justify-end">
+            <button
+              type="button"
+              onClick={handleOpenCategoryDrilldown}
+              className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] dark:hover:bg-slate-800/80 ${catTheme.textClass}`}
+            >
+              <span>{t.modals.chartViewTransactions}</span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+            </button>
+          </div>
         )}
       </section>
     </div>

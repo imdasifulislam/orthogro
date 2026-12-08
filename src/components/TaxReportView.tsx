@@ -1092,7 +1092,7 @@ export const TaxReportView: React.FC<TaxReportViewProps> = ({
               );
 
               return (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="space-y-2">
                   {rows.map((row) => {
                     const style = getCategoryStyle(
                       categoryStyles,
@@ -1105,7 +1105,10 @@ export const TaxReportView: React.FC<TaxReportViewProps> = ({
                     const prevW = Math.min(100, (row.previousAmount / maxCatAmt) * 100);
 
                     return (
-                      <div key={row.category} className="py-3 first:pt-0 last:pb-0">
+                      <div
+                        key={row.category}
+                        className="rounded-2xl border border-slate-200/90 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-slate-800 dark:bg-slate-900/70"
+                      >
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-2.5">
                             <CategoryIconBadge style={style} size="sm" />

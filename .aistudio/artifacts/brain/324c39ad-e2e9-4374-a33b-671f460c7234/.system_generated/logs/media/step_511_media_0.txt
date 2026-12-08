@@ -1,0 +1,1585 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OrthoGro — Track · Save · Grow</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --font-en: 'Plus Jakarta Sans', sans-serif;
+      --font-bn: 'Hind Siliguri', sans-serif;
+    }
+    body {
+      font-family: var(--font-bn), var(--font-en);
+      background-color: #eef5f0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body.lang-en {
+      font-family: var(--font-en), var(--font-bn);
+    }
+    .font-num {
+      font-family: var(--font-en);
+    }
+    .soft-ring-outer {
+      box-shadow:
+        6px 6px 14px rgba(15, 23, 42, 0.06),
+        -6px -6px 14px rgba(255, 255, 255, 0.95);
+    }
+    .soft-ring-inner {
+      box-shadow:
+        inset 3px 3px 7px rgba(15, 23, 42, 0.05),
+        inset -3px -3px 7px rgba(255, 255, 255, 0.9);
+    }
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-modal {
+      animation: slideUp 0.2s ease-out forwards;
+    }
+    @keyframes ringPop {
+      0% { transform: scale(0.95); }
+      60% { transform: scale(1.03); }
+      100% { transform: scale(1); }
+    }
+    .ring-animate-pop {
+      animation: ringPop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex justify-center items-start sm:py-6 text-slate-900">
+
+  <!-- Mobile App Shell -->
+  <div class="w-full max-w-[420px] min-h-screen sm:min-h-[840px] bg-[#F4FAF6] sm:rounded-[34px] sm:border sm:border-emerald-900/10 sm:shadow-2xl flex flex-col relative pb-10">
+
+    <!-- 1. TOP BRAND HEADER & GREETING -->
+    <header class="px-4 pt-4 pb-3 bg-[#F4FAF6]/95 backdrop-blur-sm sticky top-0 z-20 border-b border-emerald-900/5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Custom SVG OrthoGro Wallet & Growth Icon -->
+          <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#15803d] to-[#14532d] flex items-center justify-center text-white shadow-sm shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+              <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+              <path d="M8 13l2.5-2.5 2 2L16 9" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div class="text-[18.5px] font-extrabold text-[#14532d] leading-none font-num">OrthoGro</div>
+            <div class="text-[10.5px] font-bold text-[#15803d] mt-1 font-num tracking-wide">Track · Save · Grow</div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0 relative">
+          <!-- BN / EN Language Toggle -->
+          <button
+            id="langBtn"
+            onclick="toggleLanguage()"
+            class="px-3 py-1.5 rounded-full bg-white border border-emerald-200 text-[12px] font-bold text-[#14532d] shadow-2xs hover:bg-emerald-50 transition active:scale-95 font-num"
+          >
+            EN
+          </button>
+
+          <!-- Three-Dot Menu Button -->
+          <button
+            id="moreMenuBtn"
+            onclick="toggleMoreMenu(event)"
+            aria-label="More options"
+            class="w-9 h-9 rounded-full bg-white border border-emerald-200 text-[#14532d] flex items-center justify-center shadow-2xs hover:bg-emerald-50 transition active:scale-95"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="12" cy="5" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="12" cy="19" r="2" />
+            </svg>
+          </button>
+
+          <!-- Three-Dot Dropdown Menu -->
+          <div
+            id="moreDropdown"
+            onclick="event.stopPropagation()"
+            class="hidden absolute right-0 top-11 w-60 bg-white rounded-2xl border border-emerald-900/10 shadow-xl p-2 z-30 animate-modal"
+          >
+            <label class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl hover:bg-[#F4FAF6] cursor-pointer select-none">
+              <span id="menuNudgeToggleLabel" class="text-[12.5px] font-bold text-slate-800">
+                প্রায়োরিটি নাজ কার্ড দেখান
+              </span>
+              <input
+                id="nudgeVisibilityCheckbox"
+                type="checkbox"
+                checked
+                onchange="toggleNudgeCardVisibility(this.checked)"
+                class="w-4 h-4 accent-[#15803d] rounded cursor-pointer"
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Time-Aware Greeting -->
+      <div class="mt-3">
+        <h1 id="greetingHeadline" class="text-[21px] font-extrabold text-[#14532d] leading-tight">
+          শুভ দুপুর, আবুল! 👋
+        </h1>
+      </div>
+    </header>
+
+    <!-- COMPACT PRIORITY SIMULATOR STRIP -->
+    <div id="simStripWrap" class="px-4 pt-3">
+      <div class="bg-white/95 border border-emerald-900/10 rounded-2xl p-2.5 shadow-2xs">
+        <div class="flex items-center justify-between mb-1.5">
+          <span id="simStripLabel" class="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400">
+            Priority State Simulator
+          </span>
+          <span id="priorityPill" class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-[#14532d] font-num">
+            P1 Active
+          </span>
+        </div>
+        <div class="grid grid-cols-4 gap-1.5 text-[11px] font-bold">
+          <button onclick="simulatePriority(1)" id="simBtn1" class="py-1.5 px-1.5 rounded-xl bg-[#15803d] text-white transition truncate">
+            1. No Exp
+          </button>
+          <button onclick="simulatePriority(2)" id="simBtn2" class="py-1.5 px-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition truncate">
+            2. Setup
+          </button>
+          <button onclick="simulatePriority(3)" id="simBtn3" class="py-1.5 px-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition truncate">
+            3. Save/Over
+          </button>
+          <button onclick="simulatePriority(4)" id="simBtn4" class="py-1.5 px-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition truncate">
+            4. On Track
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MAIN CONTENT -->
+    <main class="px-4 pt-3 space-y-3.5">
+
+      <!-- 2. STRICT "AT MOST ONE" PRIORITY NUDGE CARD -->
+      <section id="priorityNudgeCard" class="bg-white rounded-[22px] border border-emerald-200/90 p-4 shadow-xs animate-modal">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <span id="nudgeTag" class="inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[#F4FAF6] text-[#15803d] border border-emerald-200/80 mb-1.5">
+              Daily Habit · P1
+            </span>
+            <h2 id="nudgeHeadline" class="text-[16px] font-extrabold text-slate-900 leading-snug">
+              ছোট্ট এন্ট্রি, বড় ভবিষ্যৎ
+            </h2>
+            <p id="nudgeDesc" class="text-[12.5px] text-slate-600 mt-0.5 leading-relaxed">
+              আজকের কোনো খরচ এখনো এন্ট্রি হয়নি। আজকের হিসাব দিয়েই দিন শুরু করুন।
+            </p>
+          </div>
+        </div>
+        <div id="nudgeActionRow" class="mt-3 flex items-center gap-2"></div>
+      </section>
+
+      <!-- 3. CLEAN NET WORTH CARD -->
+      <section
+        class="rounded-[24px] p-4 sm:p-5 text-white shadow-md relative overflow-hidden"
+        style="background: linear-gradient(150deg, #15803d 0%, #14532d 68%, #0d381e 100%);"
+      >
+        <div class="absolute -right-8 -top-8 w-32 h-32 rounded-full bg-emerald-300/10 pointer-events-none"></div>
+
+        <div class="flex items-center justify-between text-[11px] font-bold tracking-wider text-emerald-100/90">
+          <span id="lblNetWorth" class="uppercase">NET WORTH</span>
+          <button onclick="cycleDateFilter()" class="px-2.5 py-0.5 rounded-full bg-white/10 hover:bg-white/15 font-num text-emerald-50 transition">
+            <span id="datePillText">Dec 8, 2026</span> &gt;
+          </button>
+        </div>
+
+        <div class="mt-1.5 mb-4 flex items-center gap-2 flex-wrap">
+          <div id="netWorthDisplay" class="text-[28px] sm:text-[30px] font-extrabold font-num tracking-tight leading-none">
+            ৳ 192,000
+          </div>
+          <span id="netWorthBadge" class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white/15 text-emerald-50">
+            Healthy
+          </span>
+        </div>
+
+        <!-- Clean Amount-Free Quick Action Buttons -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            onclick="openAssetsDrawer()"
+            class="py-2.5 px-3 rounded-2xl bg-white/10 hover:bg-white/18 border border-white/15 text-white text-[12.5px] font-bold transition active:scale-[0.98] flex items-center justify-between"
+          >
+            <span class="flex items-center gap-1.5">
+              <span>↗</span>
+              <span id="btnTotalAssets">Total Assets</span>
+            </span>
+            <span class="text-emerald-200 text-xs">&gt;</span>
+          </button>
+
+          <button
+            onclick="openLiabilitiesDrawer('borrowed')"
+            class="py-2.5 px-3 rounded-2xl bg-white/10 hover:bg-white/18 border border-white/15 text-white text-[12.5px] font-bold transition active:scale-[0.98] flex items-center justify-between"
+          >
+            <span class="flex items-center gap-1.5">
+              <span>⇄</span>
+              <span id="btnTotalLiabilities">Total Liabilities</span>
+            </span>
+            <span class="text-emerald-200 text-xs">&gt;</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 4. INCOME, EXPENSE & DEPOSIT TRANSFER CARD (100% -> Actual Ring Animation + Month Filter) -->
+      <section class="bg-white rounded-[24px] p-4 border border-emerald-900/10 shadow-xs">
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <h2 id="ieTitle" class="text-[15.5px] font-extrabold text-slate-900">আয় ও খরচ</h2>
+
+          <!-- Month-wise Filter Dropdown -->
+          <div class="relative shrink-0">
+            <select
+              id="ieMonthSelect"
+              onchange="changeIeMonth(this.value)"
+              aria-label="Filter by Month"
+              class="appearance-none pl-3 pr-7 py-1.5 rounded-xl bg-[#F4FAF6] hover:bg-emerald-100/80 border border-emerald-200 text-[#14532d] text-[12px] font-bold transition focus:outline-none cursor-pointer"
+            ></select>
+            <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-[#14532d] font-bold">▼</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3.5">
+          <!-- Soft Circular Surplus Ring (Starts at 100% and eases down to Left ratio) -->
+          <div id="ieRingWrapper" class="relative w-[104px] h-[104px] rounded-full bg-[#F4FAF6] soft-ring-outer flex items-center justify-center shrink-0">
+            <svg class="w-[96px] h-[96px] -rotate-90" viewBox="0 0 100 100">
+              <circle cx="50" cy="50" r="40" fill="none" stroke="#e2e8f0" stroke-width="8" />
+              <circle
+                id="leftRingArc"
+                cx="50"
+                cy="50"
+                r="40"
+                fill="none"
+                stroke="#15803d"
+                stroke-width="8"
+                stroke-linecap="round"
+                stroke-dasharray="251.2"
+                stroke-dashoffset="0"
+              />
+            </svg>
+            <div class="w-[70px] h-[70px] rounded-full bg-white soft-ring-inner flex flex-col items-center justify-center text-center px-1 absolute">
+              <span id="ringLeftLbl" class="text-[9.5px] font-bold text-slate-400 uppercase">Left</span>
+              <span id="ringLeftVal" class="text-[12.5px] font-extrabold text-[#15803d] font-num leading-tight mt-0.5">
+                ৳ 11,700
+              </span>
+            </div>
+          </div>
+
+          <!-- 4-Row Breakdown -->
+          <div class="flex-1 space-y-1.5 text-[12.5px]">
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-slate-600 font-semibold">
+                <span class="w-2 h-2 rounded-full bg-[#15803d]"></span>
+                <span id="lblIeIncome">Income</span>
+              </span>
+              <span id="valIeIncome" class="font-extrabold text-slate-800 font-num">৳ 45,000</span>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-slate-600 font-semibold">
+                <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                <span id="lblIeExpense">Expense</span>
+              </span>
+              <span id="valIeExpense" class="font-extrabold text-slate-800 font-num">৳ 26,800</span>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-slate-500 font-medium text-[11.5px]">
+                <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+                <span id="lblIeDeposit">Deposit Transfers</span>
+              </span>
+              <span id="valIeDeposit" class="font-bold text-slate-600 font-num text-[12px]">-৳ 6,500</span>
+            </div>
+
+            <div class="pt-1.5 border-t border-slate-100 flex items-center justify-between">
+              <span id="lblIeLeft" class="font-bold text-[#14532d]">Left</span>
+              <span id="valIeLeft" class="font-extrabold text-[#15803d] font-num text-[14px]">৳ 11,700</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. SIDE-BY-SIDE SAVINGS GOALS & MONTHLY BUDGET CARDS (SYMMETRIC + "+ Set") -->
+      <section class="grid grid-cols-2 gap-2.5 items-stretch">
+
+        <!-- Left Card: Savings Goals -->
+        <div class="bg-white rounded-[22px] border border-emerald-900/10 p-3 shadow-xs min-w-0 flex flex-col">
+          <div class="flex items-center justify-between gap-1 mb-1.5">
+            <div class="flex items-center gap-1 min-w-0">
+              <span class="text-xs shrink-0">🎯</span>
+              <h3 id="savingsCardHeading" class="text-[13.5px] font-extrabold text-slate-900 truncate">Savings</h3>
+            </div>
+            <button
+              onclick="openManageModal('goal')"
+              class="px-2.5 py-1 rounded-lg bg-[#F4FAF6] hover:bg-emerald-100 border border-emerald-200 text-[#14532d] text-[11px] font-bold shrink-0 transition active:scale-95 font-num"
+            >
+              + Set
+            </button>
+          </div>
+
+          <p id="goalTapHint" class="text-[10px] text-slate-400 mb-2 truncate">Tap a goal to add saving</p>
+
+          <!-- Interactive Goal Rows (Unfulfilled goals sorted by largest target first) -->
+          <div id="savingsRowsContainer" class="space-y-2 flex-1"></div>
+
+          <div class="mt-2.5 pt-2 border-t border-dashed border-slate-100 flex items-center justify-between text-[10.5px] font-bold text-[#15803d]">
+            <span id="savingsFootText" class="font-num truncate">M-Saved: ৳6,500</span>
+            <button id="savingsMoreToggle" onclick="toggleMoreList('goal')" class="hover:underline shrink-0 ml-1"></button>
+          </div>
+        </div>
+
+        <!-- Right Card: Monthly Budget -->
+        <div id="budgetCardSection" class="bg-white rounded-[22px] border border-emerald-900/10 p-3 shadow-xs min-w-0 flex flex-col">
+          <div class="flex items-center justify-between gap-1 mb-1.5">
+            <div class="flex items-center gap-1 min-w-0">
+              <span class="text-xs shrink-0">📊</span>
+              <h3 id="budgetCardHeading" class="text-[13.5px] font-extrabold text-slate-900 truncate">Budget</h3>
+            </div>
+            <button
+              onclick="openManageModal('budget')"
+              class="px-2.5 py-1 rounded-lg bg-[#F4FAF6] hover:bg-emerald-100 border border-emerald-200 text-[#14532d] text-[11px] font-bold shrink-0 transition active:scale-95 font-num"
+            >
+              + Set
+            </button>
+          </div>
+
+          <p id="budgetTapHint" class="text-[10px] text-slate-400 mb-2 truncate">Tap a row to add expense</p>
+
+          <!-- Interactive Budget Rows (Over-budget categories sorted first) -->
+          <div id="budgetRowsContainer" class="space-y-2 flex-1"></div>
+
+          <div class="mt-2.5 pt-2 border-t border-dashed border-slate-100 flex items-center justify-between text-[10.5px] font-bold text-slate-600">
+            <span id="budgetFootText" class="font-num truncate">Left ৳6,200</span>
+            <button id="budgetMoreToggle" onclick="toggleMoreList('budget')" class="text-[#15803d] hover:underline shrink-0 ml-1"></button>
+          </div>
+        </div>
+
+      </section>
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 1: "+ Set" MANAGEMENT MODAL (CLICK ITEM TO REVEAL EDIT/DELETE)  -->
+  <!-- ===================================================================== -->
+  <div id="manageModal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-2 sm:p-4">
+    <div class="w-full max-w-[400px] bg-white rounded-t-[28px] sm:rounded-[28px] p-5 max-h-[86vh] flex flex-col shadow-2xl animate-modal">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h3 id="manageModalTitle" class="text-[17px] font-extrabold text-slate-900">Set Savings Goals</h3>
+          <p id="manageModalSub" class="text-[11.5px] text-slate-500">Add a new item or tap an existing item to edit/delete</p>
+        </div>
+        <button onclick="closeOverlay('manageModal')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <!-- Add / Edit Form -->
+      <form onsubmit="saveManagedItem(event)" class="p-3.5 rounded-2xl bg-[#F4FAF6] border border-emerald-200/80 space-y-2.5 mb-3.5">
+        <div class="flex items-center justify-between">
+          <span id="manageFormModeBadge" class="text-[11px] font-extrabold uppercase tracking-wider text-[#15803d]">
+            + Add New
+          </span>
+          <button
+            type="button"
+            id="cancelEditItemBtn"
+            onclick="resetManageForm()"
+            class="hidden text-[11px] font-bold text-slate-500 hover:text-slate-800 underline"
+          >
+            Cancel Edit
+          </button>
+        </div>
+
+        <div class="grid grid-cols-5 gap-2">
+          <div class="col-span-3">
+            <label id="manageNameLbl" class="block text-[11px] font-bold text-slate-600 mb-0.5">Name</label>
+            <input
+              id="manageNameInput"
+              type="text"
+              required
+              placeholder="e.g. Travel Fund"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-[13px] font-bold focus:border-[#15803d] focus:outline-none"
+            />
+          </div>
+          <div class="col-span-2">
+            <label id="manageAmountLbl" class="block text-[11px] font-bold text-slate-600 mb-0.5">Target (৳)</label>
+            <input
+              id="manageAmountInput"
+              type="number"
+              min="1"
+              step="any"
+              required
+              placeholder="20000"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-[13.5px] font-extrabold font-num focus:border-[#15803d] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <button
+          id="manageSubmitBtn"
+          type="submit"
+          class="w-full py-2.5 rounded-xl bg-[#15803d] hover:bg-[#14532d] text-white text-[13px] font-bold shadow-2xs transition"
+        >
+          Save New Item
+        </button>
+      </form>
+
+      <!-- Existing Items List (Tap an item row to reveal Edit & Delete icons) -->
+      <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+        Existing Items (Tap an item for Edit / Delete)
+      </div>
+      <div id="manageExistingList" class="space-y-2 overflow-y-auto flex-1 pr-0.5"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 2: ROW-CLICK TRANSACTION MODAL (PRE-SELECTED GOAL OR BUDGET)    -->
+  <!-- ===================================================================== -->
+  <div id="rowTxModal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-[390px] bg-white rounded-[26px] p-5 shadow-2xl animate-modal">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <span id="rowTxBadge" class="inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#15803d] mb-1">
+            Savings Deposit
+          </span>
+          <h3 id="rowTxTitle" class="text-[17px] font-extrabold text-slate-900">Add Saving to Emergency Fund</h3>
+        </div>
+        <button onclick="closeOverlay('rowTxModal')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <div id="rowTxContextBox" class="p-3 rounded-2xl bg-[#F4FAF6] border border-emerald-100 text-[12px] text-slate-700 mb-3 flex items-center justify-between font-num"></div>
+
+      <form onsubmit="submitRowTx(event)" class="space-y-3">
+        <div>
+          <label class="block text-[12px] font-bold text-slate-600 mb-1">Amount (৳)</label>
+          <input
+            id="rowTxAmount"
+            type="number"
+            min="1"
+            step="any"
+            required
+            placeholder="e.g. 1000"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-[18px] font-extrabold font-num focus:border-[#15803d] focus:outline-none"
+          />
+          <div class="flex gap-1.5 mt-2">
+            <button type="button" onclick="addQuickChip(200)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[11.5px] font-bold font-num">+৳200</button>
+            <button type="button" onclick="addQuickChip(500)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[11.5px] font-bold font-num">+৳500</button>
+            <button type="button" onclick="addQuickChip(1000)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[11.5px] font-bold font-num">+৳1,000</button>
+            <button type="button" onclick="addQuickChip(5000)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[11.5px] font-bold font-num">+৳5,000</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[12px] font-bold text-slate-600 mb-1">Note (Optional)</label>
+          <input
+            id="rowTxNote"
+            type="text"
+            placeholder="e.g. Monthly deposit / Bazar"
+            class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-[13.5px] font-semibold focus:border-[#15803d] focus:outline-none"
+          />
+        </div>
+
+        <button id="rowTxSubmitBtn" type="submit" class="w-full py-3 rounded-xl bg-[#15803d] hover:bg-[#14532d] text-white font-bold text-[14px] shadow-sm transition">
+          Confirm Transaction
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 3: GENERAL QUICK TRANSACTION (EXPENSE / INCOME / DEPOSIT)       -->
+  <!-- ===================================================================== -->
+  <div id="quickTxModal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-[390px] bg-white rounded-[26px] p-5 shadow-2xl animate-modal">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="quickTxTitle" class="text-[17px] font-extrabold text-slate-900">Add Expense</h3>
+        <button onclick="closeOverlay('quickTxModal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <form onsubmit="submitQuickTx(event)" class="space-y-3">
+        <div>
+          <label class="block text-[12px] font-bold text-slate-600 mb-1">Amount (৳)</label>
+          <input id="quickTxAmount" type="number" min="1" step="any" required placeholder="500" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-[18px] font-extrabold font-num focus:border-[#15803d] focus:outline-none" />
+        </div>
+        <div id="quickTxCatWrap">
+          <label class="block text-[12px] font-bold text-slate-600 mb-1">Budget Category</label>
+          <select id="quickTxCatSelect" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-[13.5px] font-bold bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-[12px] font-bold text-slate-600 mb-1">Note</label>
+          <input id="quickTxNote" type="text" placeholder="e.g. Lunch, Salary, DPS" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-[13.5px] font-semibold" />
+        </div>
+        <button type="submit" class="w-full py-3 rounded-xl bg-[#15803d] hover:bg-[#14532d] text-white font-bold text-[14px]">
+          Save Entry
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- DRAWER 4: TOTAL LIABILITIES -> SIDE-BY-SIDE LENT & BORROWED TABS      -->
+  <!-- ===================================================================== -->
+  <div id="liabilitiesDrawer" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-2 sm:p-4">
+    <div class="w-full max-w-[420px] bg-white rounded-t-[28px] sm:rounded-[28px] p-4 sm:p-5 max-h-[86vh] flex flex-col shadow-2xl animate-modal">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h3 class="text-[17px] font-extrabold text-slate-900">Lend &amp; Borrow</h3>
+          <p class="text-[11.5px] text-slate-500">Tap a person to view history; tap a row for actions</p>
+        </div>
+        <button onclick="closeOverlay('liabilitiesDrawer')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 mb-3">
+        <button id="lbTabBorrowed" onclick="switchLbTab('borrowed')" class="p-3 rounded-2xl border-2 border-[#15803d] bg-[#F4FAF6] text-left transition">
+          <div class="text-[11.5px] font-bold text-[#14532d]">Borrowed (দেনা)</div>
+          <div id="lbSumBorrowed" class="text-[16px] font-extrabold text-slate-900 font-num mt-0.5">৳ 150,000</div>
+        </button>
+
+        <button id="lbTabLent" onclick="switchLbTab('lent')" class="p-3 rounded-2xl border border-slate-200 bg-slate-50 text-left transition">
+          <div class="text-[11.5px] font-bold text-[#15803d]">Lent (পাওনা)</div>
+          <div id="lbSumLent" class="text-[16px] font-extrabold text-slate-900 font-num mt-0.5">৳ 28,500</div>
+        </button>
+      </div>
+
+      <div id="lbTabListTitle" class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+        BORROWED LIST (PERSON GROUPED)
+      </div>
+
+      <div id="lbPeopleContainer" class="space-y-2.5 overflow-y-auto flex-1 pr-0.5"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- DRAWER 5: TOTAL ASSETS BREAKDOWN                                      -->
+  <!-- ===================================================================== -->
+  <div id="assetsDrawer" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-[400px] bg-white rounded-[26px] p-5 shadow-2xl animate-modal">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-[17px] font-extrabold text-slate-900">Total Assets</h3>
+        <button onclick="closeOverlay('assetsDrawer')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">✕</button>
+      </div>
+      <div id="assetsRows" class="space-y-2 mb-4"></div>
+      <button onclick="closeOverlay('assetsDrawer')" class="w-full py-2.5 rounded-xl bg-[#15803d] text-white font-bold text-[13.5px]">Close</button>
+    </div>
+  </div>
+
+  <!-- Toast Banner -->
+  <div id="toastBanner" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2 rounded-full text-[12px] font-semibold shadow-lg"></div>
+
+  <script>
+    // =====================================================================
+    // APPLICATION STATE
+    // =====================================================================
+    const state = {
+      lang: 'bn',
+      userNameBn: 'আবুল',
+      userNameEn: 'Abul',
+      showPriorityCard: true,
+      todayExpensesCount: 0,
+      monthlyIncome: 45000,
+      monthlyExpense: 26800,
+      depositTransfers: 6500,
+      walletBalance: 48500,
+      depositSavings: 265000,
+      selectedIeMonth: '2026-12',
+      monthlyIeData: {
+        '2026-12': { labelBn: 'ডিসেম্বর ২০২৬', labelEn: 'December 2026', income: 45000, expense: 26800, deposit: 6500 },
+        '2026-11': { labelBn: 'নভেম্বর ২০২৬', labelEn: 'November 2026', income: 42000, expense: 24500, deposit: 6000 },
+        '2026-10': { labelBn: 'অক্টোবর ২০২৬', labelEn: 'October 2026', income: 42000, expense: 27200, deposit: 5000 }
+      },
+      dateList: ['Dec 8, 2026', 'December 2026', 'All Time'],
+      dateIdx: 0,
+      showAllGoals: false,
+      showAllBudgets: false,
+      activeLbTab: 'borrowed',
+      expandedPerson: 'Vaia',
+      selectedHistoryKey: null,
+      manageType: 'goal',
+      editingIndex: null,
+      selectedManagedIndex: null,
+      rowTxType: 'goal',
+      rowTxIndex: 0,
+      quickTxMode: 'expense',
+
+      goals: [
+        { id: 1, name: 'Emergency Fund', saved: 32000, target: 60000, monthlySaved: 3500 },
+        { id: 2, name: 'Eid & Family', saved: 9500, target: 15000, monthlySaved: 2000 },
+        { id: 3, name: 'Laptop Upgrade', saved: 28000, target: 85000, monthlySaved: 1000 },
+        { id: 4, name: 'Travel Fund', saved: 12000, target: 12000, monthlySaved: 0 }
+      ],
+
+      budgets: [
+        { id: 101, name: 'Food & Bazar', spent: 11800, limit: 10500 },
+        { id: 102, name: 'House Rent', spent: 12000, limit: 12000 },
+        { id: 103, name: 'Transport', spent: 2100, limit: 4500 },
+        { id: 104, name: 'Utilities & Net', spent: 900, limit: 3500 },
+        { id: 105, name: 'Healthcare', spent: 0, limit: 2500 }
+      ],
+
+      peopleRecords: [
+        {
+          person: 'Vaia',
+          history: [
+            { id: 'h1', type: 'borrowed', amount: 100000, date: 'Nov 20, 2026', account: 'City Bank' },
+            { id: 'h2', type: 'lent', amount: 15000, date: 'Dec 2, 2026', account: 'IBBL' }
+          ]
+        },
+        {
+          person: 'Mollah',
+          history: [
+            { id: 'h3', type: 'borrowed', amount: 50000, date: 'Nov 27, 2026', account: 'City' }
+          ]
+        },
+        {
+          person: 'Habib',
+          history: [
+            { id: 'h4', type: 'lent', amount: 13500, date: 'Dec 1, 2026', account: 'Cash' }
+          ]
+        }
+      ]
+    };
+
+    const COPY = {
+      bn: {
+        menuNudgeToggle: 'প্রায়োরিটি নাজ কার্ড দেখান',
+        simLabel: 'প্রায়োরিটি সিমুলেটর',
+        p1Btn: '১. খরচ নেই',
+        p2Btn: '২. সেটআপ',
+        p3Btn: '৩. সঞ্চয়/ওভার',
+        p4Btn: '৪. ঠিক পথে',
+        netWorth: 'নিট ওয়ার্থ',
+        assets: 'মোট সম্পদ',
+        liabilities: 'মোট দায়',
+        ieTitle: 'আয় ও খরচ',
+        income: 'আয়',
+        expense: 'খরচ',
+        deposit: 'ডিপোজিট ট্রান্সফার',
+        left: 'বাকি',
+        addExp: '+ Add Expense',
+        addInc: '+ Add Income',
+        createGoal: '+ Create Goal',
+        setBudget: '+ Set Budget',
+        addSaving: '+ Add Saving',
+        viewBudget: 'View Budget',
+        goalCard: 'সেভিংস',
+        budgetCard: 'বাজেট',
+        goalHint: 'জমা করতে রো-তে ট্যাপ করুন',
+        budgetHint: 'খরচ লিখতে রো-তে ট্যাপ করুন',
+        p1Tag: 'দৈনিক অভ্যাস · ১/৪',
+        p1Head: 'ছোট্ট এন্ট্রি, বড় ভবিষ্যৎ',
+        p1Desc: 'আজকের কোনো খরচ এখনো এন্ট্রি হয়নি। আজকের হিসাব দিয়েই দিন শুরু করুন।',
+        p2Tag: 'সেটআপ · ২/৪',
+        p2GoalHead: 'সেভিং গোল তৈরি করুন',
+        p2GoalDesc: 'লক্ষ্য ঠিক থাকলে সঞ্চয় সহজ হয়—একটি সেভিং গোল দিয়ে শুরু করুন।',
+        p2BudgetHead: 'মাসিক বাজেট সেট করুন',
+        p2BudgetDesc: 'মাসের খরচ নিয়ন্ত্রণে রাখতে একটি বাজেট সীমা নির্ধারণ করুন।',
+        p3Tag: 'অ্যাকশন ও সীমা · ৩/৪',
+        p3SaveHead: 'এই মাসে সেভিংস এখনো শুরু হয়নি',
+        p3SaveDesc: 'আপনার সেভিং গোল আছে, কিন্তু এই মাসে এখনো সেভিং অ্যামাউন্ট জমা হয়নি।',
+        p3OverHead: 'একটি ক্যাটাগরিতে বাজেট ছাড়িয়ে গেছে',
+        p3OverDesc: 'মোট বাজেট ঠিক থাকলেও একটি খাতে সীমা অতিক্রম করেছে—বাকি দিনে সামলে চলুন।',
+        p4Tag: 'দারুণ এগোচ্ছেন · ৪/৪',
+        p4Head: 'আপনি সঠিক পথেই আছেন',
+        p4Desc: 'আজকের হিসাব, গোল/বাজেট এবং সঞ্চয়—সবকিছুই সুন্দরভাবে এগোচ্ছে।'
+      },
+      en: {
+        menuNudgeToggle: 'Show Priority Nudge Card',
+        simLabel: 'Priority State Simulator',
+        p1Btn: '1. No Exp',
+        p2Btn: '2. Setup',
+        p3Btn: '3. Save/Over',
+        p4Btn: '4. On Track',
+        netWorth: 'NET WORTH',
+        assets: 'Total Assets',
+        liabilities: 'Total Liabilities',
+        ieTitle: 'Income & Expense',
+        income: 'Income',
+        expense: 'Expense',
+        deposit: 'Deposit Transfers',
+        left: 'Left',
+        addExp: '+ Add Expense',
+        addInc: '+ Add Income',
+        createGoal: '+ Create Goal',
+        setBudget: '+ Set Budget',
+        addSaving: '+ Add Saving',
+        viewBudget: 'View Budget',
+        goalCard: 'Savings',
+        budgetCard: 'Budget',
+        goalHint: 'Tap a goal to add saving',
+        budgetHint: 'Tap a row to add expense',
+        p1Tag: 'Daily Habit · P1',
+        p1Head: 'Small entry, bigger future',
+        p1Desc: 'No expenses logged today yet. Start with one quick entry.',
+        p2Tag: 'Quick Setup · P2',
+        p2GoalHead: 'Create a savings goal',
+        p2GoalDesc: 'No savings goal yet—create one to track your target visually.',
+        p2BudgetHead: 'Set a monthly budget',
+        p2BudgetDesc: 'No monthly budget set yet—add a spending limit to stay on track.',
+        p3Tag: 'Action & Limit · P3',
+        p3SaveHead: 'No savings added this month yet',
+        p3SaveDesc: 'You have savings goals, but monthly saved is 0—add even a small amount.',
+        p3OverHead: 'A budget category is over limit',
+        p3OverDesc: 'A category went over its limit—adjust spending for the remaining days.',
+        p4Tag: 'All Good · P4',
+        p4Head: 'You are on the right track',
+        p4Desc: 'Today’s entry is logged, goals/budgets are active, and savings are moving forward.'
+      }
+    };
+
+    function fmt(num) {
+      const n = Math.round(Number(num) || 0);
+      return (n < 0 ? '-৳ ' : '৳ ') + Math.abs(n).toLocaleString('en-US');
+    }
+
+    function getGreeting() {
+      const h = new Date().getHours();
+      if (state.lang === 'bn') {
+        const prefix = h >= 5 && h < 12 ? 'শুভ সকাল' : h >= 12 && h < 17 ? 'শুভ দুপুর' : h >= 17 && h < 21 ? 'শুভ সন্ধ্যা' : 'স্বাগতম';
+        return `${prefix}, ${state.userNameBn}! 👋`;
+      } else {
+        const prefix = h >= 5 && h < 12 ? 'Good Morning' : h >= 12 && h < 17 ? 'Good Afternoon' : h >= 17 && h < 21 ? 'Good Evening' : 'Welcome';
+        return `${prefix}, ${state.userNameEn}! 👋`;
+      }
+    }
+
+    function toggleMoreMenu(e) {
+      e.stopPropagation();
+      document.getElementById('moreDropdown').classList.toggle('hidden');
+    }
+
+    document.addEventListener('click', () => {
+      const dd = document.getElementById('moreDropdown');
+      if (dd && !dd.classList.contains('hidden')) {
+        dd.classList.add('hidden');
+      }
+    });
+
+    function toggleNudgeCardVisibility(isChecked) {
+      state.showPriorityCard = isChecked;
+      renderAll();
+      showToast(
+        state.lang === 'bn'
+          ? (isChecked ? 'প্রায়োরিটি নাজ কার্ড চালু করা হয়েছে' : 'প্রায়োরিটি নাজ কার্ড লুকানো হয়েছে')
+          : (isChecked ? 'Priority Nudge Card shown' : 'Priority Nudge Card hidden')
+      );
+    }
+
+    function evaluatePriorityNudge() {
+      const c = COPY[state.lang];
+      const nudgeCard = document.getElementById('priorityNudgeCard');
+      const simWrap = document.getElementById('simStripWrap');
+
+      nudgeCard.classList.toggle('hidden', !state.showPriorityCard);
+      simWrap.classList.toggle('hidden', !state.showPriorityCard);
+      if (!state.showPriorityCard) return;
+
+      const monthlySavedTotal = state.goals.reduce((s, g) => s + (g.monthlySaved || 0), 0);
+      const hasOverBudget = state.budgets.some(b => b.spent > b.limit);
+
+      let priority = 4;
+      if (state.todayExpensesCount === 0) priority = 1;
+      else if (state.goals.length === 0 || state.budgets.length === 0) priority = 2;
+      else if (monthlySavedTotal === 0 || hasOverBudget) priority = 3;
+      else priority = 4;
+
+      document.getElementById('priorityPill').textContent = `P${priority} Active`;
+      [1, 2, 3, 4].forEach(idx => {
+        const btn = document.getElementById('simBtn' + idx);
+        btn.className = idx === priority
+          ? 'py-1.5 px-1.5 rounded-xl bg-[#15803d] text-white transition truncate'
+          : 'py-1.5 px-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition truncate';
+      });
+
+      const tagEl = document.getElementById('nudgeTag');
+      const headEl = document.getElementById('nudgeHeadline');
+      const descEl = document.getElementById('nudgeDesc');
+      const actEl = document.getElementById('nudgeActionRow');
+
+      if (priority === 1) {
+        tagEl.textContent = c.p1Tag;
+        tagEl.className = 'inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[#F4FAF6] text-[#15803d] border border-emerald-200/80 mb-1.5';
+        headEl.textContent = c.p1Head;
+        descEl.textContent = c.p1Desc;
+        // Left: + Add Income | Right: + Add Expense
+        actEl.innerHTML = `
+          <button onclick="openQuickTxModal('income')" class="flex-1 py-2 px-3 rounded-xl bg-[#F4FAF6] hover:bg-emerald-100 border border-emerald-200 text-[#14532d] text-[12.5px] font-bold transition">
+            ${c.addInc}
+          </button>
+          <button onclick="openQuickTxModal('expense')" class="flex-1 py-2 px-3 rounded-xl bg-[#15803d] hover:bg-[#14532d] text-white text-[12.5px] font-bold transition">
+            ${c.addExp}
+          </button>
+        `;
+      } else if (priority === 2) {
+        const missingGoal = state.goals.length === 0;
+        tagEl.textContent = c.p2Tag;
+        tagEl.className = 'inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#14532d] border border-emerald-200 mb-1.5';
+        headEl.textContent = missingGoal ? c.p2GoalHead : c.p2BudgetHead;
+        descEl.textContent = missingGoal ? c.p2GoalDesc : c.p2BudgetDesc;
+        actEl.innerHTML = missingGoal
+          ? `<button onclick="openManageModal('goal')" class="py-2 px-4 rounded-xl bg-[#15803d] hover:bg-[#14532d] text-white text-[12.5px] font-bold transition">${c.createGoal}</button>`
+          : `<button onclick="openManageModal('budget')" class="py-2 px-4 rounded-xl bg-[#15803d] hover:bg-[#14532d] text-white text-[12.5px] font-bold transition">${c.setBudget}</button>`;
+      } else if (priority === 3) {
+        const showZeroSaving = monthlySavedTotal === 0;
+        tagEl.textContent = c.p3Tag;
+        tagEl.className = 'inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 mb-1.5';
+        headEl.textContent = showZeroSaving ? c.p3SaveHead : c.p3OverHead;
+        descEl.textContent = showZeroSaving ? c.p3SaveDesc : c.p3OverDesc;
+        actEl.innerHTML = showZeroSaving
+          ? `<button onclick="openRowTxModal('goal', 0)" class="py-2 px-4 rounded-xl bg-[#15803d] hover:bg-[#14532d] text-white text-[12.5px] font-bold transition">${c.addSaving}</button>`
+          : `<button onclick="document.getElementById('budgetCardSection').scrollIntoView({behavior:'smooth', block:'center'})" class="py-2 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-[12.5px] font-bold transition">${c.viewBudget}</button>`;
+      } else {
+        tagEl.textContent = c.p4Tag;
+        tagEl.className = 'inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[#F4FAF6] text-[#15803d] border border-emerald-200 mb-1.5';
+        headEl.textContent = c.p4Head;
+        descEl.textContent = c.p4Desc;
+        actEl.innerHTML = `<span class="text-[12px] font-bold text-[#15803d]">✓ ${state.lang === 'bn' ? 'সবকিছু নিয়ন্ত্রণে আছে' : 'Everything is on track'}</span>`;
+      }
+    }
+
+    // Animate Circular Surplus Ring from 100% down to actual Left value
+    function animateSurplusRing(leftVal, incomeVal) {
+      const circumference = 251.2;
+      const ratio = incomeVal > 0 ? Math.max(0, Math.min(1, leftVal / incomeVal)) : 0;
+      const targetOffset = circumference * (1 - ratio);
+      const arc = document.getElementById('leftRingArc');
+      const wrap = document.getElementById('ieRingWrapper');
+
+      arc.style.stroke = leftVal < 0 ? '#e11d48' : '#15803d';
+
+      // Start at 100% full (stroke-dashoffset = 0) without transition
+      arc.style.transition = 'none';
+      arc.style.strokeDashoffset = '0';
+
+      wrap.classList.remove('ring-animate-pop');
+      void wrap.offsetWidth;
+      wrap.classList.add('ring-animate-pop');
+
+      // Smoothly animate down to the actual Left ratio
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          arc.style.transition = 'stroke-dashoffset 0.75s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.3s ease';
+          arc.style.strokeDashoffset = String(targetOffset);
+        });
+      });
+    }
+
+    function renderAll() {
+      const c = COPY[state.lang];
+      document.body.classList.toggle('lang-en', state.lang === 'en');
+      document.getElementById('langBtn').textContent = state.lang === 'bn' ? 'EN' : 'বাংলা';
+      document.getElementById('menuNudgeToggleLabel').textContent = c.menuNudgeToggle;
+      document.getElementById('nudgeVisibilityCheckbox').checked = state.showPriorityCard;
+
+      document.getElementById('greetingHeadline').textContent = getGreeting();
+      document.getElementById('simStripLabel').textContent = c.simLabel;
+      document.getElementById('simBtn1').textContent = c.p1Btn;
+      document.getElementById('simBtn2').textContent = c.p2Btn;
+      document.getElementById('simBtn3').textContent = c.p3Btn;
+      document.getElementById('simBtn4').textContent = c.p4Btn;
+
+      document.getElementById('lblNetWorth').textContent = c.netWorth;
+      document.getElementById('btnTotalAssets').textContent = c.assets;
+      document.getElementById('btnTotalLiabilities').textContent = c.liabilities;
+      document.getElementById('ieTitle').textContent = c.ieTitle;
+      document.getElementById('lblIeIncome').textContent = c.income;
+      document.getElementById('lblIeExpense').textContent = c.expense;
+      document.getElementById('lblIeDeposit').textContent = c.deposit;
+      document.getElementById('lblIeLeft').textContent = c.left;
+      document.getElementById('ringLeftLbl').textContent = c.left;
+
+      document.getElementById('savingsCardHeading').textContent = c.goalCard;
+      document.getElementById('budgetCardHeading').textContent = c.budgetCard;
+      document.getElementById('goalTapHint').textContent = c.goalHint;
+      document.getElementById('budgetTapHint').textContent = c.budgetHint;
+
+      const monthSelect = document.getElementById('ieMonthSelect');
+      monthSelect.innerHTML = Object.entries(state.monthlyIeData).map(([key, item]) => `
+        <option value="${key}" ${key === state.selectedIeMonth ? 'selected' : ''}>
+          ${state.lang === 'bn' ? item.labelBn : item.labelEn}
+        </option>
+      `).join('');
+
+      const { totalLent, totalBorrowed } = computeLbTotals();
+      const totalAssets = state.walletBalance + state.depositSavings + totalLent;
+      const netWorth = totalAssets - totalBorrowed;
+
+      document.getElementById('netWorthDisplay').textContent = fmt(netWorth);
+      document.getElementById('datePillText').textContent = state.dateList[state.dateIdx];
+      document.getElementById('netWorthBadge').textContent = netWorth >= 0 ? 'Healthy' : 'Debt Heavy';
+
+      const activeMonth = state.monthlyIeData[state.selectedIeMonth] || state.monthlyIeData['2026-12'];
+      const leftVal = activeMonth.income - activeMonth.expense - activeMonth.deposit;
+
+      document.getElementById('valIeIncome').textContent = fmt(activeMonth.income);
+      document.getElementById('valIeExpense').textContent = fmt(activeMonth.expense);
+      document.getElementById('valIeDeposit').textContent = '-' + fmt(activeMonth.deposit);
+      document.getElementById('valIeLeft').textContent = fmt(leftVal);
+      document.getElementById('ringLeftVal').textContent = fmt(leftVal);
+
+      animateSurplusRing(leftVal, activeMonth.income);
+      renderGoalsAndBudgets();
+      evaluatePriorityNudge();
+    }
+
+    // =====================================================================
+    // RENDER SAVINGS & BUDGET LISTS (SYMMETRIC + PRIORITY SORTED)
+    // =====================================================================
+    function renderGoalsAndBudgets() {
+      const goalWrap = document.getElementById('savingsRowsContainer');
+      if (state.goals.length === 0) {
+        goalWrap.innerHTML = `<div class="p-3 rounded-xl bg-[#F4FAF6] text-[11px] text-slate-500 text-center">No goals yet. Tap + Set</div>`;
+        document.getElementById('savingsFootText').textContent = 'M-Saved: ৳0';
+        document.getElementById('savingsMoreToggle').textContent = '';
+      } else {
+        const sortedGoals = state.goals
+          .map((g, origIdx) => ({ ...g, origIdx, isFulfilled: g.saved >= g.target }))
+          .sort((a, b) => {
+            if (a.isFulfilled !== b.isFulfilled) {
+              return Number(a.isFulfilled) - Number(b.isFulfilled);
+            }
+            return b.target - a.target;
+          });
+
+        const visibleGoals = state.showAllGoals ? sortedGoals : sortedGoals.slice(0, 3);
+        goalWrap.innerHTML = visibleGoals.map(g => {
+          const pct = g.target > 0 ? Math.min(100, Math.round((g.saved / g.target) * 100)) : 0;
+          const left = Math.max(0, g.target - g.saved);
+          return `
+            <button
+              type="button"
+              onclick="openRowTxModal('goal', ${g.origIdx})"
+              class="w-full text-left p-2 rounded-xl bg-[#F4FAF6] hover:bg-emerald-100/70 border border-emerald-900/5 hover:border-emerald-300 transition active:scale-[0.98] group"
+            >
+              <div class="flex items-center justify-between gap-1 text-[11.5px] font-bold text-slate-800">
+                <span class="truncate group-hover:text-[#14532d]">${g.name}</span>
+                <span class="font-num text-[10px] shrink-0 ${g.isFulfilled ? 'text-emerald-700' : 'text-[#15803d]'}">
+                  ${g.isFulfilled ? 'Done ✓' : `${pct}%`}
+                </span>
+              </div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden my-1">
+                <div class="h-full bg-[#15803d] rounded-full" style="width:${pct}%"></div>
+              </div>
+              <div class="flex items-center justify-between text-[10px] font-semibold text-slate-500 font-num">
+                <span>${fmt(g.saved)}</span>
+                <span>${g.isFulfilled ? fmt(g.target) : `Left ${fmt(left)}`}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+
+        const mSaved = state.goals.reduce((s, g) => s + (g.monthlySaved || 0), 0);
+        document.getElementById('savingsFootText').textContent = `M-Saved: ${fmt(mSaved)}`;
+        const gMore = document.getElementById('savingsMoreToggle');
+        gMore.textContent = state.goals.length > 3 ? (state.showAllGoals ? 'Less' : 'View all') : '';
+      }
+
+      const budgetWrap = document.getElementById('budgetRowsContainer');
+      if (state.budgets.length === 0) {
+        budgetWrap.innerHTML = `<div class="p-3 rounded-xl bg-[#F4FAF6] text-[11px] text-slate-500 text-center">No budgets yet. Tap + Set</div>`;
+        document.getElementById('budgetFootText').textContent = 'Left ৳0';
+        document.getElementById('budgetMoreToggle').textContent = '';
+      } else {
+        const sortedBudgets = state.budgets
+          .map((b, origIdx) => ({ ...b, origIdx, isOver: b.spent > b.limit }))
+          .sort((a, b) => Number(b.isOver) - Number(a.isOver));
+
+        const visibleBudgets = state.showAllBudgets ? sortedBudgets : sortedBudgets.slice(0, 3);
+        budgetWrap.innerHTML = visibleBudgets.map(b => {
+          const pct = b.limit > 0 ? Math.min(100, Math.round((b.spent / b.limit) * 100)) : 0;
+          const diff = b.limit - b.spent;
+          return `
+            <button
+              type="button"
+              onclick="openRowTxModal('budget', ${b.origIdx})"
+              class="w-full text-left p-2 rounded-xl ${b.isOver ? 'bg-rose-50/70 border-rose-200/80 hover:bg-rose-100/60' : 'bg-[#F4FAF6] border-emerald-900/5 hover:bg-emerald-100/70 hover:border-emerald-300'} border transition active:scale-[0.98] group"
+            >
+              <div class="flex items-center justify-between gap-1 text-[11.5px] font-bold text-slate-800">
+                <span class="truncate group-hover:text-[#14532d]">${b.name}</span>
+                <span class="font-num text-[10px] shrink-0 ${b.isOver ? 'text-rose-600' : 'text-slate-500'}">
+                  ${b.isOver ? `Over ${fmt(Math.abs(diff))}` : `${fmt(diff)} left`}
+                </span>
+              </div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden my-1">
+                <div class="h-full rounded-full ${b.isOver ? 'bg-rose-500' : 'bg-[#15803d]'}" style="width:${pct}%"></div>
+              </div>
+              <div class="flex items-center justify-between text-[10px] font-semibold text-slate-500 font-num">
+                <span>${fmt(b.spent)}</span>
+                <span>/${fmt(b.limit)}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+
+        const totalLimit = state.budgets.reduce((s, b) => s + b.limit, 0);
+        const totalSpent = state.budgets.reduce((s, b) => s + b.spent, 0);
+        const overallLeft = totalLimit - totalSpent;
+
+        document.getElementById('budgetFootText').textContent = overallLeft < 0
+          ? `Over ${fmt(Math.abs(overallLeft))}`
+          : `Left ${fmt(overallLeft)}`;
+        const bMore = document.getElementById('budgetMoreToggle');
+        bMore.textContent = state.budgets.length > 3 ? (state.showAllBudgets ? 'Less' : 'View all') : '';
+      }
+    }
+
+    // =====================================================================
+    // "+ Set" MANAGEMENT MODAL (CLICK ITEM TO REVEAL EDIT & DELETE ICONS)
+    // =====================================================================
+    function openManageModal(type) {
+      state.manageType = type;
+      state.editingIndex = null;
+      state.selectedManagedIndex = null;
+      resetManageForm();
+
+      if (type === 'goal') {
+        document.getElementById('manageModalTitle').textContent = 'Set Savings Goals';
+        document.getElementById('manageModalSub').textContent = 'Create a new goal or tap an item below to edit/delete';
+        document.getElementById('manageNameLbl').textContent = 'Goal Name';
+        document.getElementById('manageAmountLbl').textContent = 'Target (৳)';
+        document.getElementById('manageNameInput').placeholder = 'e.g. Travel Fund';
+      } else {
+        document.getElementById('manageModalTitle').textContent = 'Set Monthly Budgets';
+        document.getElementById('manageModalSub').textContent = 'Create a new budget or tap an item below to edit/delete';
+        document.getElementById('manageNameLbl').textContent = 'Category Name';
+        document.getElementById('manageAmountLbl').textContent = 'Limit (৳)';
+        document.getElementById('manageNameInput').placeholder = 'e.g. Healthcare';
+      }
+
+      renderManageExistingList();
+      document.getElementById('manageModal').classList.remove('hidden');
+    }
+
+    function resetManageForm() {
+      state.editingIndex = null;
+      document.getElementById('manageNameInput').value = '';
+      document.getElementById('manageAmountInput').value = '';
+      document.getElementById('manageFormModeBadge').textContent = '+ Add New';
+      document.getElementById('manageSubmitBtn').textContent =
+        state.manageType === 'goal' ? 'Add Savings Goal' : 'Add Budget Category';
+      document.getElementById('cancelEditItemBtn').classList.add('hidden');
+    }
+
+    function toggleSelectManagedItem(idx) {
+      state.selectedManagedIndex = state.selectedManagedIndex === idx ? null : idx;
+      renderManageExistingList();
+    }
+
+    function startEditManagedItem(idx, e) {
+      if (e) e.stopPropagation();
+      state.editingIndex = idx;
+      const list = state.manageType === 'goal' ? state.goals : state.budgets;
+      const item = list[idx];
+      if (!item) return;
+
+      document.getElementById('manageNameInput').value = item.name;
+      document.getElementById('manageAmountInput').value = state.manageType === 'goal' ? item.target : item.limit;
+      document.getElementById('manageFormModeBadge').textContent = `Editing: ${item.name}`;
+      document.getElementById('manageSubmitBtn').textContent = 'Update Changes';
+      document.getElementById('cancelEditItemBtn').classList.remove('hidden');
+      document.getElementById('manageNameInput').focus();
+    }
+
+    function deleteManagedItem(idx, e) {
+      if (e) e.stopPropagation();
+      if (state.manageType === 'goal') {
+        const removed = state.goals.splice(idx, 1)[0];
+        showToast(`Deleted goal "${removed.name}"`);
+      } else {
+        const removed = state.budgets.splice(idx, 1)[0];
+        showToast(`Deleted budget "${removed.name}"`);
+      }
+      state.selectedManagedIndex = null;
+      if (state.editingIndex === idx) resetManageForm();
+      renderManageExistingList();
+      renderAll();
+    }
+
+    function saveManagedItem(e) {
+      e.preventDefault();
+      const name = document.getElementById('manageNameInput').value.trim();
+      const amount = parseFloat(document.getElementById('manageAmountInput').value);
+      if (!name || !amount || amount <= 0) return;
+
+      if (state.manageType === 'goal') {
+        if (state.editingIndex !== null && state.goals[state.editingIndex]) {
+          state.goals[state.editingIndex].name = name;
+          state.goals[state.editingIndex].target = amount;
+          showToast(`Updated goal "${name}"`);
+        } else {
+          state.goals.push({ id: Date.now(), name, saved: 0, target: amount, monthlySaved: 0 });
+          showToast(`Created goal "${name}"`);
+        }
+      } else {
+        if (state.editingIndex !== null && state.budgets[state.editingIndex]) {
+          state.budgets[state.editingIndex].name = name;
+          state.budgets[state.editingIndex].limit = amount;
+          showToast(`Updated budget "${name}"`);
+        } else {
+          state.budgets.push({ id: Date.now(), name, spent: 0, limit: amount });
+          showToast(`Added budget "${name}"`);
+        }
+      }
+
+      state.selectedManagedIndex = null;
+      resetManageForm();
+      renderManageExistingList();
+      renderAll();
+    }
+
+    function renderManageExistingList() {
+      const container = document.getElementById('manageExistingList');
+      const list = state.manageType === 'goal' ? state.goals : state.budgets;
+
+      if (list.length === 0) {
+        container.innerHTML = `<div class="p-4 rounded-2xl bg-slate-50 text-center text-[12px] text-slate-400">No items added yet.</div>`;
+        return;
+      }
+
+      container.innerHTML = list.map((item, idx) => {
+        const isSelected = state.selectedManagedIndex === idx;
+        const subText = state.manageType === 'goal'
+          ? `Saved ${fmt(item.saved)} / Target ${fmt(item.target)}`
+          : `Spent ${fmt(item.spent)} / Limit ${fmt(item.limit)}`;
+
+        return `
+          <div
+            onclick="toggleSelectManagedItem(${idx})"
+            class="p-3 rounded-2xl ${isSelected ? 'bg-[#F4FAF6] border-[#15803d]' : 'bg-slate-50 border-slate-200/80 hover:bg-slate-100/70'} border flex items-center justify-between gap-2 cursor-pointer transition"
+          >
+            <div class="min-w-0">
+              <div class="text-[13.5px] font-extrabold text-slate-900 truncate">${item.name}</div>
+              <div class="text-[11px] font-semibold text-slate-500 font-num">${subText}</div>
+            </div>
+
+            ${isSelected ? `
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onclick="startEditManagedItem(${idx}, event)"
+                  title="Edit"
+                  aria-label="Edit"
+                  class="w-8 h-8 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-200 text-[#14532d] flex items-center justify-center transition"
+                >
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onclick="deleteManagedItem(${idx}, event)"
+                  title="Delete"
+                  aria-label="Delete"
+                  class="w-8 h-8 rounded-xl bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center transition"
+                >
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                  </svg>
+                </button>
+              </div>
+            ` : `
+              <span class="text-[11px] font-bold text-slate-400 shrink-0">•••</span>
+            `}
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =====================================================================
+    // ROW-CLICK TRANSACTION MODAL (PRE-SELECTED GOAL OR BUDGET CATEGORY)
+    // =====================================================================
+    function openRowTxModal(type, idx) {
+      state.rowTxType = type;
+      state.rowTxIndex = idx;
+
+      const list = type === 'goal' ? state.goals : state.budgets;
+      const item = list[idx];
+      if (!item) return;
+
+      document.getElementById('rowTxAmount').value = '';
+      document.getElementById('rowTxNote').value = '';
+
+      const badge = document.getElementById('rowTxBadge');
+      const title = document.getElementById('rowTxTitle');
+      const ctxBox = document.getElementById('rowTxContextBox');
+      const submitBtn = document.getElementById('rowTxSubmitBtn');
+
+      if (type === 'goal') {
+        const left = Math.max(0, item.target - item.saved);
+        badge.textContent = 'Savings Goal Deposit';
+        badge.className = 'inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#15803d] mb-1';
+        title.textContent = `Add Saving → ${item.name}`;
+        ctxBox.innerHTML = `
+          <span>Saved: <strong>${fmt(item.saved)}</strong></span>
+          <span>Target: <strong>${fmt(item.target)}</strong></span>
+          <span class="text-[#15803d]">Left: <strong>${fmt(left)}</strong></span>
+        `;
+        submitBtn.textContent = `Deposit to ${item.name}`;
+      } else {
+        const left = item.limit - item.spent;
+        badge.textContent = 'Category Expense Entry';
+        badge.className = 'inline-block text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 mb-1';
+        title.textContent = `Add Expense → ${item.name}`;
+        ctxBox.innerHTML = `
+          <span>Spent: <strong>${fmt(item.spent)}</strong></span>
+          <span>Limit: <strong>${fmt(item.limit)}</strong></span>
+          <span class="${left < 0 ? 'text-rose-600' : 'text-[#15803d]'}">${left < 0 ? 'Over' : 'Left'}: <strong>${fmt(Math.abs(left))}</strong></span>
+        `;
+        submitBtn.textContent = `Log Expense in ${item.name}`;
+      }
+
+      document.getElementById('rowTxModal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('rowTxAmount').focus(), 40);
+    }
+
+    function addQuickChip(val) {
+      const inp = document.getElementById('rowTxAmount');
+      inp.value = (parseFloat(inp.value) || 0) + val;
+    }
+
+    function submitRowTx(e) {
+      e.preventDefault();
+      const amt = parseFloat(document.getElementById('rowTxAmount').value);
+      if (!amt || amt <= 0) return;
+
+      const decData = state.monthlyIeData['2026-12'];
+
+      if (state.rowTxType === 'goal') {
+        const goal = state.goals[state.rowTxIndex];
+        if (goal) {
+          goal.saved += amt;
+          goal.monthlySaved = (goal.monthlySaved || 0) + amt;
+          state.depositTransfers += amt;
+          if (decData) decData.deposit += amt;
+          state.walletBalance -= amt;
+          state.depositSavings += amt;
+          showToast(`Added ${fmt(amt)} saving to ${goal.name}`);
+        }
+      } else {
+        const budget = state.budgets[state.rowTxIndex];
+        if (budget) {
+          budget.spent += amt;
+          state.monthlyExpense += amt;
+          if (decData) decData.expense += amt;
+          state.walletBalance -= amt;
+          state.todayExpensesCount += 1;
+          showToast(`Logged ${fmt(amt)} expense in ${budget.name}`);
+        }
+      }
+
+      closeOverlay('rowTxModal');
+      renderAll();
+    }
+
+    // =====================================================================
+    // GENERAL QUICK TRANSACTION MODAL
+    // =====================================================================
+    function openQuickTxModal(mode) {
+      state.quickTxMode = mode;
+      document.getElementById('quickTxAmount').value = '';
+      document.getElementById('quickTxNote').value = '';
+
+      const titles = {
+        expense: 'Add Expense',
+        income: 'Add Income',
+        transfer: 'Add Deposit Transfer'
+      };
+      document.getElementById('quickTxTitle').textContent = titles[mode] || 'Add Entry';
+
+      const catWrap = document.getElementById('quickTxCatWrap');
+      const catSel = document.getElementById('quickTxCatSelect');
+      if (mode === 'expense' && state.budgets.length > 0) {
+        catWrap.classList.remove('hidden');
+        catSel.innerHTML = state.budgets.map((b, i) => `<option value="${i}">${b.name}</option>`).join('');
+      } else {
+        catWrap.classList.add('hidden');
+      }
+
+      document.getElementById('quickTxModal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('quickTxAmount').focus(), 40);
+    }
+
+    function submitQuickTx(e) {
+      e.preventDefault();
+      const amt = parseFloat(document.getElementById('quickTxAmount').value);
+      if (!amt || amt <= 0) return;
+
+      const decData = state.monthlyIeData['2026-12'];
+
+      if (state.quickTxMode === 'expense') {
+        state.monthlyExpense += amt;
+        if (decData) decData.expense += amt;
+        state.walletBalance -= amt;
+        state.todayExpensesCount += 1;
+        const bIdx = parseInt(document.getElementById('quickTxCatSelect').value, 10);
+        if (!isNaN(bIdx) && state.budgets[bIdx]) {
+          state.budgets[bIdx].spent += amt;
+        }
+        showToast(`Logged ${fmt(amt)} expense`);
+      } else if (state.quickTxMode === 'income') {
+        state.monthlyIncome += amt;
+        if (decData) decData.income += amt;
+        state.walletBalance += amt;
+        showToast(`Added ${fmt(amt)} income`);
+      } else if (state.quickTxMode === 'transfer') {
+        state.depositTransfers += amt;
+        if (decData) decData.deposit += amt;
+        state.walletBalance -= amt;
+        state.depositSavings += amt;
+        showToast(`Transferred ${fmt(amt)} to Deposit`);
+      }
+
+      closeOverlay('quickTxModal');
+      renderAll();
+    }
+
+    // =====================================================================
+    // LEND & BORROW DRAWER
+    // =====================================================================
+    function computeLbTotals() {
+      let totalLent = 0;
+      let totalBorrowed = 0;
+      state.peopleRecords.forEach(p => {
+        p.history.forEach(h => {
+          if (h.type === 'lent') totalLent += h.amount;
+          else totalBorrowed += h.amount;
+        });
+      });
+      return { totalLent, totalBorrowed };
+    }
+
+    function openLiabilitiesDrawer(tab) {
+      document.getElementById('liabilitiesDrawer').classList.remove('hidden');
+      switchLbTab(tab || 'borrowed');
+    }
+
+    function switchLbTab(tab) {
+      state.activeLbTab = tab;
+      state.selectedHistoryKey = null;
+
+      const { totalLent, totalBorrowed } = computeLbTotals();
+      document.getElementById('lbSumBorrowed').textContent = fmt(totalBorrowed);
+      document.getElementById('lbSumLent').textContent = fmt(totalLent);
+
+      const bBtn = document.getElementById('lbTabBorrowed');
+      const lBtn = document.getElementById('lbTabLent');
+      const heading = document.getElementById('lbTabListTitle');
+
+      if (tab === 'borrowed') {
+        bBtn.className = 'p-3 rounded-2xl border-2 border-[#15803d] bg-[#F4FAF6] text-left transition';
+        lBtn.className = 'p-3 rounded-2xl border border-slate-200 bg-slate-50 text-left transition';
+        heading.textContent = 'BORROWED LIST (PERSON GROUPED)';
+      } else {
+        lBtn.className = 'p-3 rounded-2xl border-2 border-[#15803d] bg-[#F4FAF6] text-left transition';
+        bBtn.className = 'p-3 rounded-2xl border border-slate-200 bg-slate-50 text-left transition';
+        heading.textContent = 'LENT LIST (PERSON GROUPED)';
+      }
+
+      const container = document.getElementById('lbPeopleContainer');
+      const filteredPeople = state.peopleRecords.filter(p =>
+        p.history.some(h => h.type === tab)
+      );
+
+      container.innerHTML = filteredPeople.map(p => {
+        const pLent = p.history.filter(h => h.type === 'lent').reduce((s, x) => s + x.amount, 0);
+        const pBorrowed = p.history.filter(h => h.type === 'borrowed').reduce((s, x) => s + x.amount, 0);
+        const net = pLent - pBorrowed;
+        const isExpanded = state.expandedPerson === p.person;
+
+        const netBadge = net < 0
+          ? `Net: Owe ${fmt(Math.abs(net))}`
+          : net > 0
+            ? `Net: Receive ${fmt(net)}`
+            : 'Settled (৳0)';
+
+        const historyRowsHtml = isExpanded
+          ? `<div class="mt-2.5 pt-2 border-t border-emerald-900/10 space-y-1.5">
+              ${p.history.map(h => {
+                const isSelected = state.selectedHistoryKey === h.id;
+                return `
+                  <div
+                    onclick="toggleHistoryRowAction('${h.id}', event)"
+                    class="p-2.5 rounded-xl bg-white border ${isSelected ? 'border-[#15803d]' : 'border-slate-200/80'} cursor-pointer transition"
+                  >
+                    <div class="flex items-center justify-between text-[12px]">
+                      <div>
+                        <span class="font-bold ${h.type === 'lent' ? 'text-[#15803d]' : 'text-purple-700'} uppercase text-[10px]">
+                          ${h.type}
+                        </span>
+                        <span class="text-slate-500 ml-1.5">${h.date} · ${h.account}</span>
+                      </div>
+                      <strong class="font-num text-slate-900">${fmt(h.amount)}</strong>
+                    </div>
+
+                    ${isSelected ? `
+                      <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onclick="deleteHistoryRecord('${p.person}', '${h.id}', event)"
+                          class="px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold transition"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onclick="editHistoryRecord('${p.person}', '${h.id}', event)"
+                          class="px-3 py-1 rounded-lg bg-[#F4FAF6] hover:bg-emerald-100 text-[#14532d] border border-emerald-200 text-[11px] font-bold transition"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>`
+          : '';
+
+        return `
+          <div
+            onclick="togglePersonHistory('${p.person}')"
+            class="p-3 rounded-2xl bg-[#F4FAF6] border border-emerald-900/10 cursor-pointer transition"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-[14.5px] font-extrabold text-slate-900">${p.person}</div>
+                <div class="text-[11px] text-slate-500 font-num">
+                  Lent ${fmt(pLent)} · Borrowed ${fmt(pBorrowed)}
+                </div>
+              </div>
+              <span class="text-[10.5px] font-bold px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-[#14532d] font-num">
+                ${netBadge}
+              </span>
+            </div>
+            ${historyRowsHtml}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function togglePersonHistory(personName) {
+      state.expandedPerson = state.expandedPerson === personName ? null : personName;
+      state.selectedHistoryKey = null;
+      switchLbTab(state.activeLbTab);
+    }
+
+    function toggleHistoryRowAction(histId, e) {
+      e.stopPropagation();
+      state.selectedHistoryKey = state.selectedHistoryKey === histId ? null : histId;
+      switchLbTab(state.activeLbTab);
+    }
+
+    function deleteHistoryRecord(personName, histId, e) {
+      e.stopPropagation();
+      const person = state.peopleRecords.find(p => p.person === personName);
+      if (!person) return;
+      person.history = person.history.filter(h => h.id !== histId);
+      state.selectedHistoryKey = null;
+      switchLbTab(state.activeLbTab);
+      renderAll();
+      showToast('Record deleted');
+    }
+
+    function editHistoryRecord(personName, histId, e) {
+      e.stopPropagation();
+      const person = state.peopleRecords.find(p => p.person === personName);
+      if (!person) return;
+      const rec = person.history.find(h => h.id === histId);
+      if (!rec) return;
+      rec.amount += 1000;
+      switchLbTab(state.activeLbTab);
+      renderAll();
+      showToast(`Updated ${personName} record (+৳1,000)`);
+    }
+
+    function openAssetsDrawer() {
+      const { totalLent } = computeLbTotals();
+      const rows = [
+        { label: 'Available Wallet & Cash', val: state.walletBalance },
+        { label: 'Deposit Savings', val: state.depositSavings },
+        { label: 'Money Lent (Receivable)', val: totalLent }
+      ];
+      document.getElementById('assetsRows').innerHTML = rows.map(r => `
+        <div class="p-3 rounded-xl bg-[#F4FAF6] flex items-center justify-between text-[13px] font-bold">
+          <span>${r.label}</span>
+          <span class="font-num text-[#14532d]">${fmt(r.val)}</span>
+        </div>
+      `).join('');
+      document.getElementById('assetsDrawer').classList.remove('hidden');
+    }
+
+    function simulatePriority(num) {
+      if (num === 1) {
+        state.todayExpensesCount = 0;
+      } else if (num === 2) {
+        state.todayExpensesCount = 1;
+        state.goals = [];
+      } else if (num === 3) {
+        state.todayExpensesCount = 1;
+        if (state.goals.length === 0) {
+          state.goals = [{ id: 1, name: 'Emergency Fund', saved: 32000, target: 60000, monthlySaved: 0 }];
+        } else {
+          state.goals.forEach(g => g.monthlySaved = 0);
+        }
+        if (state.budgets.length === 0) {
+          state.budgets = [{ id: 101, name: 'Food & Bazar', spent: 11800, limit: 10500 }];
+        }
+      } else if (num === 4) {
+        state.todayExpensesCount = 2;
+        if (state.goals.length === 0) {
+          state.goals = [{ id: 1, name: 'Emergency Fund', saved: 35000, target: 60000, monthlySaved: 3500 }];
+        } else {
+          state.goals[0].monthlySaved = 3500;
+        }
+        if (state.budgets.length === 0) {
+          state.budgets = [{ id: 101, name: 'Food & Bazar', spent: 9500, limit: 10500 }];
+        } else {
+          state.budgets.forEach(b => {
+            if (b.spent > b.limit) b.spent = Math.max(0, b.limit - 500);
+          });
+        }
+      }
+      renderAll();
+    }
+
+    function toggleLanguage() {
+      state.lang = state.lang === 'bn' ? 'en' : 'bn';
+      renderAll();
+    }
+
+    function cycleDateFilter() {
+      state.dateIdx = (state.dateIdx + 1) % state.dateList.length;
+      renderAll();
+    }
+
+    function changeIeMonth(monthKey) {
+      state.selectedIeMonth = monthKey;
+      renderAll();
+    }
+
+    function toggleMoreList(type) {
+      if (type === 'goal') state.showAllGoals = !state.showAllGoals;
+      else state.showAllBudgets = !state.showAllBudgets;
+      renderGoalsAndBudgets();
+    }
+
+    function closeOverlay(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toastBanner');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>

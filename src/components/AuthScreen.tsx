@@ -176,7 +176,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const displayName = userName.trim() || ob.defaultName;
   const parsedAge = parsePositiveNumber(ageInput);
   const effectiveAge =
-    parsedAge >= 12 && parsedAge <= 90 ? Math.round(parsedAge) : 26;
+    parsedAge >= 12 && parsedAge <= 90 ? Math.round(parsedAge) : 25;
   const yearsSince18 = Math.max(0, effectiveAge - 18);
   const isUsingLifeExpectancy = effectiveAge < BD_AVG_LIFE_EXPECTANCY;
   const remainingLifeYears = isUsingLifeExpectancy
