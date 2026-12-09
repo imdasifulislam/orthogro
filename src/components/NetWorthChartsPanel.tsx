@@ -1,5 +1,5 @@
-import React, { useId, useMemo, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import type { CurrencySymbol, DrilldownType, Transaction } from '../types';
 import { formatDisplayDate, formatMoney, getTodayISO, parseLocalDate } from '../utils/format';
@@ -24,7 +24,8 @@ interface NetWorthChartsPanelProps {
   onClose?: () => void;
 }
 
-type HistoryFilter = 'monthly' | 'yearly' | 'all' | 'custom';
+type NetWorthBarFilter = 'monthly' | 'yearly' | 'custom';
+type CategoryBarFilter = 'daily' | 'monthly' | 'yearly' | 'custom';
 type HistoryGroup = 'netWorth' | 'wallets' | 'savings' | 'lent' | 'liabilities';
 type CategoryTrendType = 'expense' | 'income';
 
@@ -46,91 +47,101 @@ interface CategoryTrendPoint {
 const CATEGORY_TREND_THEME: Record<
   CategoryTrendType,
   {
-    strokeHex: string;
-    strokeDarkClass: string;
-    dotFillClass: string;
-    haloFillClass: string;
+    barFillClass: string;
+    barSoftFillClass: string;
+    peakDotClass: string;
+    highlightColClass: string;
     textClass: string;
     tabActiveClass: string;
     chipActiveClass: string;
+    filterBtnClass: string;
   }
 > = {
   expense: {
-    strokeHex: '#D94848',
-    strokeDarkClass: 'dark:stroke-rose-400',
-    dotFillClass: 'fill-[#D94848] stroke-white dark:fill-rose-400 dark:stroke-slate-900',
-    haloFillClass: 'fill-[#D94848]/18 dark:fill-rose-400/20',
+    barFillClass: 'fill-[#E11D48] dark:fill-rose-400',
+    barSoftFillClass: 'fill-[#E11D48]/65 dark:fill-rose-400/60',
+    peakDotClass: 'fill-[#BE123C] dark:fill-rose-300',
+    highlightColClass: 'fill-rose-500/8 dark:fill-rose-400/12',
     textClass: 'text-[#D94848] dark:text-rose-400',
     tabActiveClass: 'bg-white font-bold text-[#D94848] shadow-xs dark:bg-slate-800 dark:text-rose-400',
-    chipActiveClass: 'border-rose-300 bg-rose-50 font-bold text-[#D94848] dark:border-rose-500/50 dark:bg-rose-950/45 dark:text-rose-300',
+    chipActiveClass:
+      'border-rose-300 bg-rose-50 font-bold text-[#D94848] dark:border-rose-500/50 dark:bg-rose-950/45 dark:text-rose-300',
+    filterBtnClass:
+      'border-rose-200 bg-rose-50/70 text-[#BE123C] hover:bg-rose-100/70 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70',
   },
   income: {
-    strokeHex: '#147E52',
-    strokeDarkClass: 'dark:stroke-emerald-400',
-    dotFillClass: 'fill-[#147E52] stroke-white dark:fill-emerald-400 dark:stroke-slate-900',
-    haloFillClass: 'fill-[#147E52]/18 dark:fill-emerald-400/20',
+    barFillClass: 'fill-[#15803d] dark:fill-emerald-400',
+    barSoftFillClass: 'fill-[#15803d]/65 dark:fill-emerald-400/60',
+    peakDotClass: 'fill-[#14532d] dark:fill-emerald-300',
+    highlightColClass: 'fill-emerald-500/8 dark:fill-emerald-400/12',
     textClass: 'text-[#147E52] dark:text-emerald-400',
-    tabActiveClass: 'bg-white font-bold text-[#147E52] shadow-xs dark:bg-slate-800 dark:text-emerald-400',
-    chipActiveClass: 'border-emerald-300 bg-emerald-50 font-bold text-[#147E52] dark:border-emerald-500/50 dark:bg-emerald-950/45 dark:text-emerald-300',
+    tabActiveClass:
+      'bg-white font-bold text-[#147E52] shadow-xs dark:bg-slate-800 dark:text-emerald-400',
+    chipActiveClass:
+      'border-emerald-300 bg-emerald-50 font-bold text-[#147E52] dark:border-emerald-500/50 dark:bg-emerald-950/45 dark:text-emerald-300',
+    filterBtnClass:
+      'border-emerald-200 bg-[#F4FAF6] text-[#14532d] hover:bg-emerald-100/80 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70',
   },
 };
 
 const HISTORY_GROUP_THEME: Record<
   HistoryGroup,
   {
-    strokeHex: string;
-    strokeDarkClass: string;
-    dotFillClass: string;
-    haloFillClass: string;
+    barFillClass: string;
+    barSoftFillClass: string;
+    highlightColClass: string;
     textClass: string;
     tabActiveClass: string;
     chipActiveClass: string;
   }
 > = {
   netWorth: {
-    strokeHex: '#146C43',
-    strokeDarkClass: 'dark:stroke-emerald-400',
-    dotFillClass: 'fill-[#146C43] stroke-white dark:fill-emerald-400 dark:stroke-slate-900',
-    haloFillClass: 'fill-[#146C43]/18 dark:fill-emerald-400/20',
+    barFillClass: 'fill-[#15803d] dark:fill-emerald-400',
+    barSoftFillClass: 'fill-[#15803d]/68 dark:fill-emerald-400/60',
+    highlightColClass: 'fill-emerald-500/8 dark:fill-emerald-400/12',
     textClass: 'text-[#146C43] dark:text-emerald-400',
-    tabActiveClass: 'bg-white font-bold text-[#146C43] shadow-xs dark:bg-slate-800 dark:text-emerald-400',
-    chipActiveClass: 'border-emerald-300 bg-emerald-50 font-bold text-[#146C43] dark:border-emerald-500/50 dark:bg-emerald-950/45 dark:text-emerald-300',
+    tabActiveClass:
+      'bg-white font-bold text-[#146C43] shadow-xs dark:bg-slate-800 dark:text-emerald-400',
+    chipActiveClass:
+      'border-emerald-300 bg-emerald-50 font-bold text-[#146C43] dark:border-emerald-500/50 dark:bg-emerald-950/45 dark:text-emerald-300',
   },
   wallets: {
-    strokeHex: '#147E52',
-    strokeDarkClass: 'dark:stroke-emerald-400',
-    dotFillClass: 'fill-[#147E52] stroke-white dark:fill-emerald-400 dark:stroke-slate-900',
-    haloFillClass: 'fill-[#147E52]/18 dark:fill-emerald-400/20',
+    barFillClass: 'fill-[#147E52] dark:fill-emerald-400',
+    barSoftFillClass: 'fill-[#147E52]/68 dark:fill-emerald-400/60',
+    highlightColClass: 'fill-emerald-500/8 dark:fill-emerald-400/12',
     textClass: 'text-[#147E52] dark:text-emerald-400',
-    tabActiveClass: 'bg-white font-bold text-[#147E52] shadow-xs dark:bg-slate-800 dark:text-emerald-400',
-    chipActiveClass: 'border-emerald-300 bg-emerald-50 font-bold text-[#147E52] dark:border-emerald-500/50 dark:bg-emerald-950/45 dark:text-emerald-300',
+    tabActiveClass:
+      'bg-white font-bold text-[#147E52] shadow-xs dark:bg-slate-800 dark:text-emerald-400',
+    chipActiveClass:
+      'border-emerald-300 bg-emerald-50 font-bold text-[#147E52] dark:border-emerald-500/50 dark:bg-emerald-950/45 dark:text-emerald-300',
   },
   savings: {
-    strokeHex: '#0284C7',
-    strokeDarkClass: 'dark:stroke-sky-400',
-    dotFillClass: 'fill-[#0284C7] stroke-white dark:fill-sky-400 dark:stroke-slate-900',
-    haloFillClass: 'fill-[#0284C7]/18 dark:fill-sky-400/20',
+    barFillClass: 'fill-[#0284C7] dark:fill-sky-400',
+    barSoftFillClass: 'fill-[#0284C7]/68 dark:fill-sky-400/60',
+    highlightColClass: 'fill-sky-500/8 dark:fill-sky-400/12',
     textClass: 'text-[#0284C7] dark:text-sky-400',
     tabActiveClass: 'bg-white font-bold text-[#0284C7] shadow-xs dark:bg-slate-800 dark:text-sky-400',
-    chipActiveClass: 'border-sky-300 bg-sky-50 font-bold text-[#0284C7] dark:border-sky-500/50 dark:bg-sky-950/45 dark:text-sky-300',
+    chipActiveClass:
+      'border-sky-300 bg-sky-50 font-bold text-[#0284C7] dark:border-sky-500/50 dark:bg-sky-950/45 dark:text-sky-300',
   },
   lent: {
-    strokeHex: '#D97706',
-    strokeDarkClass: 'dark:stroke-amber-400',
-    dotFillClass: 'fill-[#D97706] stroke-white dark:fill-amber-400 dark:stroke-slate-900',
-    haloFillClass: 'fill-[#D97706]/18 dark:fill-amber-400/20',
+    barFillClass: 'fill-[#D97706] dark:fill-amber-400',
+    barSoftFillClass: 'fill-[#D97706]/68 dark:fill-amber-400/60',
+    highlightColClass: 'fill-amber-500/8 dark:fill-amber-400/12',
     textClass: 'text-[#D97706] dark:text-amber-400',
-    tabActiveClass: 'bg-white font-bold text-[#D97706] shadow-xs dark:bg-slate-800 dark:text-amber-400',
-    chipActiveClass: 'border-amber-300 bg-amber-50 font-bold text-[#B45309] dark:border-amber-500/50 dark:bg-amber-950/45 dark:text-amber-300',
+    tabActiveClass:
+      'bg-white font-bold text-[#D97706] shadow-xs dark:bg-slate-800 dark:text-amber-400',
+    chipActiveClass:
+      'border-amber-300 bg-amber-50 font-bold text-[#B45309] dark:border-amber-500/50 dark:bg-amber-950/45 dark:text-amber-300',
   },
   liabilities: {
-    strokeHex: '#D94848',
-    strokeDarkClass: 'dark:stroke-rose-400',
-    dotFillClass: 'fill-[#D94848] stroke-white dark:fill-rose-400 dark:stroke-slate-900',
-    haloFillClass: 'fill-[#D94848]/18 dark:fill-rose-400/20',
+    barFillClass: 'fill-[#D94848] dark:fill-rose-400',
+    barSoftFillClass: 'fill-[#D94848]/68 dark:fill-rose-400/60',
+    highlightColClass: 'fill-rose-500/8 dark:fill-rose-400/12',
     textClass: 'text-[#D94848] dark:text-rose-400',
     tabActiveClass: 'bg-white font-bold text-[#D94848] shadow-xs dark:bg-slate-800 dark:text-rose-400',
-    chipActiveClass: 'border-rose-300 bg-rose-50 font-bold text-[#D94848] dark:border-rose-500/50 dark:bg-rose-950/45 dark:text-rose-300',
+    chipActiveClass:
+      'border-rose-300 bg-rose-50 font-bold text-[#D94848] dark:border-rose-500/50 dark:bg-rose-950/45 dark:text-rose-300',
   },
 };
 
@@ -154,6 +165,19 @@ function formatShortMonth(dateISO: string, lang: 'en' | 'bn'): string {
     }).format(dt);
   } catch {
     return dateISO.slice(5, 7);
+  }
+}
+
+function formatLongMonthYear(dateISO: string, lang: 'en' | 'bn'): string {
+  const dt = parseLocalDate(dateISO);
+  if (!dt) return dateISO.slice(0, 7);
+  try {
+    return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
+      month: 'long',
+      year: 'numeric',
+    }).format(dt);
+  } catch {
+    return dateISO.slice(0, 7);
   }
 }
 
@@ -181,6 +205,20 @@ function formatShortDayMonth(dateISO: string, lang: 'en' | 'bn'): string {
   } catch {
     return dateISO.slice(5);
   }
+}
+
+function formatCompactAxisTick(val: number): string {
+  const sign = val < 0 ? '-' : '';
+  const abs = Math.abs(val);
+  if (abs >= 1_000_000) {
+    const m = abs / 1_000_000;
+    return `${sign}${m >= 10 ? Math.round(m) : m.toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (abs >= 1_000) {
+    const k = abs / 1_000;
+    return `${sign}${k >= 10 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return `${sign}${Math.round(abs)}`;
 }
 
 function getSixMonthsAgoISO(todayISO: string): string {
@@ -333,6 +371,103 @@ function computeTargetValueAtDate(
   return walletsTotal + savingsTotal + lendTotal - borrowTotal;
 }
 
+/** Reusable horizontal swipe gesture hook matching Home card swipe physics */
+function useHorizontalSwipe({
+  enabled,
+  canGoForward,
+  onStep,
+}: {
+  enabled: boolean;
+  canGoForward: boolean;
+  onStep: (delta: -1 | 1) => void;
+}) {
+  const [swipeX, setSwipeX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const dragRef = useRef<{
+    dragging: boolean;
+    startX: number;
+    startY: number;
+    axis: 'x' | 'y' | null;
+  }>({ dragging: false, startX: 0, startY: 0, axis: null });
+  const didSwipeRef = useRef(false);
+
+  const handleStart = (clientX: number, clientY: number) => {
+    didSwipeRef.current = false;
+    if (!enabled) return;
+    dragRef.current = { dragging: true, startX: clientX, startY: clientY, axis: null };
+  };
+
+  const handleMove = (clientX: number, clientY: number) => {
+    const st = dragRef.current;
+    if (!st.dragging) return;
+    const dx = clientX - st.startX;
+    const dy = clientY - st.startY;
+    if (!st.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        st.axis = 'x';
+        setIsSwiping(true);
+      } else {
+        st.axis = 'y';
+        st.dragging = false;
+        return;
+      }
+    }
+    if (st.axis === 'x') {
+      didSwipeRef.current = true;
+      // Add gentle rubber-band resistance if pulling forward past present
+      const resisted = !canGoForward && dx < 0 ? dx * 0.25 : dx;
+      const clamped = Math.max(-64, Math.min(64, resisted));
+      setSwipeX(clamped);
+    }
+  };
+
+  const handleEnd = () => {
+    const st = dragRef.current;
+    if (!st.dragging) return;
+    st.dragging = false;
+    setIsSwiping(false);
+    if (st.axis === 'x') {
+      if (swipeX > 36) {
+        onStep(-1);
+      } else if (swipeX < -36 && canGoForward) {
+        onStep(1);
+      }
+    }
+    st.axis = null;
+    setSwipeX(0);
+    if (didSwipeRef.current) {
+      window.setTimeout(() => {
+        didSwipeRef.current = false;
+      }, 0);
+    }
+  };
+
+  return {
+    swipeX,
+    isSwiping,
+    didSwipeRef,
+    bind: {
+      onTouchStart: (e: React.TouchEvent) => {
+        if (e.touches.length === 1) handleStart(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      onTouchMove: (e: React.TouchEvent) => {
+        if (e.touches.length === 1) handleMove(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      onTouchEnd: handleEnd,
+      onTouchCancel: handleEnd,
+      onMouseDown: (e: React.MouseEvent) => {
+        if (e.button === 0) handleStart(e.clientX, e.clientY);
+      },
+      onMouseMove: (e: React.MouseEvent) => {
+        if (e.buttons === 1) handleMove(e.clientX, e.clientY);
+      },
+      onMouseUp: handleEnd,
+      onMouseLeave: handleEnd,
+    },
+  };
+}
+
 export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
   summary,
   transactions,
@@ -346,38 +481,70 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
   onSelectDrilldown,
 }) => {
   const { lang, t } = useTranslation();
-  const chartGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const todayISO = getTodayISO();
 
-  // Chart 1: History Trend state (Net Worth / Wallets / Savings / Lent / Liabilities)
+  // Chart 1: Net Worth History Bar Chart state
   const [historyGroup, setHistoryGroup] = useState<HistoryGroup>('netWorth');
   const [historyTargetId, setHistoryTargetId] = useState<string>('__all__');
-  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('monthly');
+  const [historyFilter, setHistoryFilter] = useState<NetWorthBarFilter>('monthly');
+  const [historyOffset, setHistoryOffset] = useState<number>(0); // 0 = latest window, -1 = previous window
   const [customStart, setCustomStart] = useState<string>(() => getSixMonthsAgoISO(todayISO));
   const [customEnd, setCustomEnd] = useState<string>(todayISO);
   const [selectedHistoryIdx, setSelectedHistoryIdx] = useState<number | null>(null);
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  const historyMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // Chart 2: Category-Based Income & Expense History Trend state
+  // Chart 2: Category Income & Expense Bar Chart state
   const [catTrendType, setCatTrendType] = useState<CategoryTrendType>('expense');
   const [catTrendCategory, setCatTrendCategory] = useState<string>('__all__');
   const [catTrendSubCategory, setCatTrendSubCategory] = useState<string>('__all__');
-  const [catTrendFilter, setCatTrendFilter] = useState<HistoryFilter>('monthly');
+  const [catTrendFilter, setCatTrendFilter] = useState<CategoryBarFilter>('monthly');
+  const [catOffset, setCatOffset] = useState<number>(0);
   const [catCustomStart, setCatCustomStart] = useState<string>(() => getSixMonthsAgoISO(todayISO));
   const [catCustomEnd, setCatCustomEnd] = useState<string>(todayISO);
   const [selectedCatIdx, setSelectedCatIdx] = useState<number | null>(null);
+  const [catMenuOpen, setCatMenuOpen] = useState(false);
+  const catMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // ==================== 1. HISTORY TREND CHART DATA ====================
-  const earliestTxDate = useMemo(() => {
-    let minDate = '';
-    transactions.forEach((tx) => {
-      const d = tx.rawDate || '';
-      if (d && (!minDate || d < minDate)) {
-        minDate = d;
+  // Dismiss open dropdowns on outside pointerdown
+  useEffect(() => {
+    if (!historyMenuOpen && !catMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (historyMenuOpen && historyMenuRef.current && !historyMenuRef.current.contains(target)) {
+        setHistoryMenuOpen(false);
       }
-    });
-    return minDate || todayISO;
-  }, [transactions, todayISO]);
+      if (catMenuOpen && catMenuRef.current && !catMenuRef.current.contains(target)) {
+        setCatMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [historyMenuOpen, catMenuOpen]);
 
+  const stepHistoryPeriod = (delta: -1 | 1) => {
+    setHistoryOffset((prev) => Math.min(0, prev + delta));
+    setSelectedHistoryIdx(null);
+  };
+
+  const stepCatPeriod = (delta: -1 | 1) => {
+    setCatOffset((prev) => Math.min(0, prev + delta));
+    setSelectedCatIdx(null);
+  };
+
+  const historySwipe = useHorizontalSwipe({
+    enabled: historyFilter !== 'custom',
+    canGoForward: historyOffset < 0,
+    onStep: stepHistoryPeriod,
+  });
+
+  const catSwipe = useHorizontalSwipe({
+    enabled: catTrendFilter !== 'custom',
+    canGoForward: catOffset < 0,
+    onStep: stepCatPeriod,
+  });
+
+  // ==================== 1. NET WORTH HISTORY BAR DATA ====================
   const historyTargetOptions = useMemo<Array<{ id: string; label: string }>>(() => {
     if (historyGroup === 'netWorth') return [];
     if (historyGroup === 'wallets') {
@@ -393,11 +560,7 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
       ];
     }
     if (historyGroup === 'lent') {
-      const lendGroups = groupAllDebtsByPerson(
-        transactions,
-        'lend',
-        t.dashboard.lentReceivable
-      );
+      const lendGroups = groupAllDebtsByPerson(transactions, 'lend', t.dashboard.lentReceivable);
       return [
         { id: '__all__', label: t.modals.chartAllLent },
         ...lendGroups.map((g) => ({
@@ -462,61 +625,42 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
     });
 
     if (historyFilter === 'monthly') {
+      // Clean 6-month sliding window (swipeable by 6 months)
+      const endMonthOffset = historyOffset * 6;
       const pts: HistoryPoint[] = [];
       for (let i = 5; i >= 0; i--) {
-        const d = new Date(currentYear, currentMonth - i, 1);
-        const dateISO = i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
+        const d = new Date(currentYear, currentMonth + endMonthOffset - i, 1);
+        const isCurrentMonth =
+          d.getFullYear() === currentYear && d.getMonth() === currentMonth;
+        const dateISO = isCurrentMonth
+          ? todayISO
+          : getMonthEndISO(d.getFullYear(), d.getMonth());
         pts.push(makePoint(dateISO, formatShortMonth(dateISO, lang)));
       }
-      return { historyRangeLabel: t.modals.lastSixMonths, historyPoints: pts };
+      const first = pts[0]?.date || todayISO;
+      const last = pts[pts.length - 1]?.date || todayISO;
+      return {
+        historyRangeLabel: `${formatShortMonthYear(first, lang)} – ${formatShortMonthYear(last, lang)}`,
+        historyPoints: pts,
+      };
     }
 
     if (historyFilter === 'yearly') {
-      const earliestYear = Number(earliestTxDate.slice(0, 4)) || currentYear;
-      const startYear = Math.max(currentYear - 5, Math.min(earliestYear, currentYear - 3));
+      // Clean 6-year sliding window (swipeable by 6 years)
+      const endYear = currentYear + historyOffset * 6;
+      const startYear = endYear - 5;
       const pts: HistoryPoint[] = [];
-      for (let y = startYear; y <= currentYear; y++) {
+      for (let y = startYear; y <= endYear; y++) {
         const dateISO = y === currentYear ? todayISO : `${y}-12-31`;
         pts.push(makePoint(dateISO, String(y)));
       }
-      return { historyRangeLabel: t.modals.yearlyTrend, historyPoints: pts };
+      return {
+        historyRangeLabel: `${startYear} – ${endYear}`,
+        historyPoints: pts,
+      };
     }
 
-    if (historyFilter === 'all') {
-      const startDt = parseLocalDate(earliestTxDate) || new Date(currentYear, currentMonth - 5, 1);
-      const monthsDiff =
-        (currentYear - startDt.getFullYear()) * 12 + (currentMonth - startDt.getMonth());
-
-      if (monthsDiff <= 5) {
-        const pts: HistoryPoint[] = [];
-        for (let i = 5; i >= 0; i--) {
-          const d = new Date(currentYear, currentMonth - i, 1);
-          const dateISO = i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
-          pts.push(makePoint(dateISO, formatShortMonth(dateISO, lang)));
-        }
-        return { historyRangeLabel: t.common.allTime, historyPoints: pts };
-      }
-
-      const targetCount = Math.min(7, monthsDiff + 1);
-      const pts: HistoryPoint[] = [];
-      const seenDates = new Set<string>();
-      for (let idx = 0; idx < targetCount; idx++) {
-        const ratio = targetCount === 1 ? 1 : idx / (targetCount - 1);
-        const offsetMonths = Math.round(ratio * monthsDiff);
-        const d = new Date(startDt.getFullYear(), startDt.getMonth() + offsetMonths, 1);
-        const isLast = idx === targetCount - 1;
-        const dateISO = isLast ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
-        if (seenDates.has(dateISO)) continue;
-        seenDates.add(dateISO);
-        const label =
-          monthsDiff > 11
-            ? formatShortMonthYear(dateISO, lang)
-            : formatShortMonth(dateISO, lang);
-        pts.push(makePoint(dateISO, label));
-      }
-      return { historyRangeLabel: t.common.allTime, historyPoints: pts };
-    }
-
+    // Custom date range (up to 6 evenly spaced clean bars)
     const safeStart =
       customStart && customEnd && customStart <= customEnd
         ? customStart
@@ -562,68 +706,107 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
     };
   }, [
     historyFilter,
+    historyOffset,
     historyGroup,
     historyTargetId,
     customStart,
     customEnd,
     todayISO,
-    earliestTxDate,
     transactions,
     wallets,
     savingsList,
     walletBalances,
     summary,
     lang,
-    t.modals.lastSixMonths,
-    t.modals.yearlyTrend,
-    t.common.allTime,
   ]);
 
-  const historyGeometry = useMemo(() => {
+  // Bar geometry for Chart 1 (supports positive + negative values cleanly)
+  const historyBarGeometry = useMemo(() => {
     const width = 360;
-    const height = 140;
-    const padX = 16;
-    const padY = 18;
+    const height = 148;
+    const padLeft = 36;
+    const padRight = 10;
+    const padTop = 14;
+    const padBottom = 10;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
 
     const values = historyPoints.map((p) => p.value);
-    const minVal = values.length > 0 ? Math.min(...values) : 0;
-    const maxVal = values.length > 0 ? Math.max(...values) : 0;
-    const span = maxVal - minVal;
+    const rawMin = values.length > 0 ? Math.min(0, ...values) : 0;
+    const rawMax = values.length > 0 ? Math.max(0, ...values) : 0;
+    const span = rawMax - rawMin;
+    const effectiveMin = span === 0 ? 0 : rawMin;
+    const effectiveMax = span === 0 ? 1 : rawMax;
+    const effectiveSpan = effectiveMax - effectiveMin;
 
-    const coords = historyPoints.map((pt, idx) => {
-      const x =
-        historyPoints.length <= 1
-          ? width / 2
-          : padX + (idx / (historyPoints.length - 1)) * (width - padX * 2);
-      const y =
-        span === 0
-          ? height / 2
-          : height - padY - ((pt.value - minVal) / span) * (height - padY * 2);
-      return { ...pt, x, y };
+    const yFor = (val: number) =>
+      padTop + ((effectiveMax - val) / effectiveSpan) * plotH;
+
+    const zeroY = span === 0 ? padTop + plotH : yFor(0);
+    const count = Math.max(1, historyPoints.length);
+    const slotW = plotW / count;
+    const barW = Math.min(28, Math.max(12, slotW * 0.54));
+
+    const bars = historyPoints.map((pt, idx) => {
+      const slotX = padLeft + idx * slotW;
+      const cx = slotX + slotW / 2;
+      const valY = span === 0 ? zeroY : yFor(pt.value);
+      const isNegative = pt.value < 0;
+      const rawH = Math.abs(valY - zeroY);
+      const barH = pt.value === 0 ? 2 : Math.max(4, rawH);
+      const y = isNegative ? zeroY : zeroY - barH;
+      return {
+        ...pt,
+        slotX,
+        slotW,
+        cx,
+        x: cx - barW / 2,
+        y,
+        width: barW,
+        height: barH,
+        isNegative,
+      };
     });
 
-    const linePath = coords
-      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-      .join(' ');
+    const ticks: Array<{ y: number; label: string; isZero: boolean }> = [];
+    if (span === 0) {
+      ticks.push({ y: zeroY, label: '0', isZero: true });
+    } else if (rawMin < 0 && rawMax > 0) {
+      ticks.push({ y: padTop, label: formatCompactAxisTick(rawMax), isZero: false });
+      ticks.push({ y: zeroY, label: '0', isZero: true });
+      ticks.push({ y: padTop + plotH, label: formatCompactAxisTick(rawMin), isZero: false });
+    } else if (rawMin < 0) {
+      ticks.push({ y: zeroY, label: '0', isZero: true });
+      ticks.push({
+        y: padTop + plotH / 2,
+        label: formatCompactAxisTick(rawMin / 2),
+        isZero: false,
+      });
+      ticks.push({ y: padTop + plotH, label: formatCompactAxisTick(rawMin), isZero: false });
+    } else {
+      ticks.push({ y: padTop, label: formatCompactAxisTick(rawMax), isZero: false });
+      ticks.push({
+        y: padTop + plotH / 2,
+        label: formatCompactAxisTick(rawMax / 2),
+        isZero: false,
+      });
+      ticks.push({ y: zeroY, label: '0', isZero: true });
+    }
 
-    const areaPath =
-      coords.length > 1
-        ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${height - padY} L ${coords[0].x.toFixed(1)} ${height - padY} Z`
-        : '';
-
-    const zeroY =
-      span > 0 && minVal < 0 && maxVal > 0
-        ? height - padY - ((0 - minVal) / span) * (height - padY * 2)
-        : null;
-
-    return { width, height, padX, padY, coords, linePath, areaPath, zeroY };
+    return { width, height, padLeft, padRight, padTop, padBottom, zeroY, bars, ticks };
   }, [historyPoints]);
 
   const activeHistoryIdx =
-    selectedHistoryIdx !== null && selectedHistoryIdx < historyGeometry.coords.length
+    selectedHistoryIdx !== null && selectedHistoryIdx < historyBarGeometry.bars.length
       ? selectedHistoryIdx
-      : historyGeometry.coords.length - 1;
-  const activeHistoryPoint = historyGeometry.coords[activeHistoryIdx] || null;
+      : historyBarGeometry.bars.length - 1;
+  const activeHistoryPoint = historyBarGeometry.bars[activeHistoryIdx] || null;
+  const prevHistoryPoint =
+    activeHistoryIdx > 0 ? historyBarGeometry.bars[activeHistoryIdx - 1] : null;
+  const activeHistoryDelta =
+    activeHistoryPoint && prevHistoryPoint
+      ? activeHistoryPoint.value - prevHistoryPoint.value
+      : null;
   const historyTheme = HISTORY_GROUP_THEME[historyGroup];
 
   const historyGroupTabs: Array<{ id: HistoryGroup; label: string }> = [
@@ -634,14 +817,15 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
     { id: 'liabilities', label: t.modals.groupLiabilities },
   ];
 
-  const historyFilterTabs: Array<{ id: HistoryFilter; label: string }> = [
-    { id: 'monthly', label: t.common.monthlyByMonth },
-    { id: 'yearly', label: t.common.yearlyByYear },
-    { id: 'all', label: t.common.allTime },
+  const historyFilterOptions: Array<{ id: NetWorthBarFilter; label: string }> = [
+    { id: 'monthly', label: t.modals.chartMonthly6M },
+    { id: 'yearly', label: t.modals.chartYearly6Y },
     { id: 'custom', label: t.common.custom },
   ];
+  const activeHistoryFilterLabel =
+    historyFilterOptions.find((o) => o.id === historyFilter)?.label || t.modals.chartMonthly6M;
 
-  // ==================== 2. CATEGORY INCOME & EXPENSE TREND DATA ====================
+  // ==================== 2. CATEGORY INCOME & EXPENSE BAR DATA ====================
   const categoryOptions = useMemo<Array<{ id: string; label: string }>>(() => {
     const baseList = catTrendType === 'expense' ? expenseCategories : incomeCategories;
     const seen = new Set<string>();
@@ -771,15 +955,6 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
     });
   }, [transactions, catTrendType, effectiveCatCategory, effectiveCatSubCategory]);
 
-  const earliestCategoryTxDate = useMemo(() => {
-    let minDate = '';
-    matchingCategoryTransactions.forEach((tx) => {
-      const d = tx.rawDate || '';
-      if (d && (!minDate || d < minDate)) minDate = d;
-    });
-    return minDate || earliestTxDate;
-  }, [matchingCategoryTransactions, earliestTxDate]);
-
   const { catRangeLabel, catTrendPoints } = useMemo((): {
     catRangeLabel: string;
     catTrendPoints: CategoryTrendPoint[];
@@ -813,12 +988,39 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
       };
     };
 
+    if (catTrendFilter === 'daily') {
+      // Full month daily bar chart (swipeable by ±1 month)
+      const targetDate = new Date(currentYear, currentMonth + catOffset, 1);
+      const y = targetDate.getFullYear();
+      const m = targetDate.getMonth();
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+      const pts: CategoryTrendPoint[] = [];
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const iso = toISODate(new Date(y, m, day));
+        pts.push(
+          aggregateBucket(iso, iso, String(day), formatDisplayDate(iso, lang))
+        );
+      }
+
+      return {
+        catRangeLabel: formatLongMonthYear(toISODate(targetDate), lang),
+        catTrendPoints: pts,
+      };
+    }
+
     if (catTrendFilter === 'monthly') {
+      // Clean 6-month sliding window (swipeable by ±6 months)
+      const endMonthOffset = catOffset * 6;
       const pts: CategoryTrendPoint[] = [];
       for (let i = 5; i >= 0; i--) {
-        const d = new Date(currentYear, currentMonth - i, 1);
+        const d = new Date(currentYear, currentMonth + endMonthOffset - i, 1);
         const startISO = toISODate(d);
-        const endISO = i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
+        const isCurrentMonth =
+          d.getFullYear() === currentYear && d.getMonth() === currentMonth;
+        const endISO = isCurrentMonth
+          ? todayISO
+          : getMonthEndISO(d.getFullYear(), d.getMonth());
         pts.push(
           aggregateBucket(
             startISO,
@@ -828,72 +1030,31 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
           )
         );
       }
-      return { catRangeLabel: t.modals.lastSixMonths, catTrendPoints: pts };
+      const first = pts[0]?.startISO || todayISO;
+      const last = pts[pts.length - 1]?.startISO || todayISO;
+      return {
+        catRangeLabel: `${formatShortMonthYear(first, lang)} – ${formatShortMonthYear(last, lang)}`,
+        catTrendPoints: pts,
+      };
     }
 
     if (catTrendFilter === 'yearly') {
-      const earliestYear = Number(earliestCategoryTxDate.slice(0, 4)) || currentYear;
-      const startYear = Math.max(currentYear - 5, Math.min(earliestYear, currentYear - 3));
+      // Clean 6-year sliding window (swipeable by ±6 years)
+      const endYear = currentYear + catOffset * 6;
+      const startYear = endYear - 5;
       const pts: CategoryTrendPoint[] = [];
-      for (let y = startYear; y <= currentYear; y++) {
+      for (let y = startYear; y <= endYear; y++) {
         const startISO = `${y}-01-01`;
         const endISO = y === currentYear ? todayISO : `${y}-12-31`;
         pts.push(aggregateBucket(startISO, endISO, String(y), String(y)));
       }
-      return { catRangeLabel: t.modals.yearlyTrend, catTrendPoints: pts };
+      return {
+        catRangeLabel: `${startYear} – ${endYear}`,
+        catTrendPoints: pts,
+      };
     }
 
-    if (catTrendFilter === 'all') {
-      const startDt =
-        parseLocalDate(earliestCategoryTxDate) || new Date(currentYear, currentMonth - 5, 1);
-      const monthsDiff = Math.max(
-        0,
-        (currentYear - startDt.getFullYear()) * 12 + (currentMonth - startDt.getMonth())
-      );
-
-      if (monthsDiff <= 5) {
-        const pts: CategoryTrendPoint[] = [];
-        for (let i = 5; i >= 0; i--) {
-          const d = new Date(currentYear, currentMonth - i, 1);
-          const startISO = toISODate(d);
-          const endISO = i === 0 ? todayISO : getMonthEndISO(d.getFullYear(), d.getMonth());
-          pts.push(
-            aggregateBucket(
-              startISO,
-              endISO,
-              formatShortMonth(startISO, lang),
-              formatShortMonthYear(startISO, lang)
-            )
-          );
-        }
-        return { catRangeLabel: t.common.allTime, catTrendPoints: pts };
-      }
-
-      const totalMonths = monthsDiff + 1;
-      const targetCount = Math.min(7, totalMonths);
-      const pts: CategoryTrendPoint[] = [];
-      for (let idx = 0; idx < targetCount; idx++) {
-        const startOff = Math.floor((idx * totalMonths) / targetCount);
-        const endOff = Math.floor(((idx + 1) * totalMonths) / targetCount) - 1;
-        const startD = new Date(startDt.getFullYear(), startDt.getMonth() + startOff, 1);
-        const endD = new Date(startDt.getFullYear(), startDt.getMonth() + endOff, 1);
-        const startISO = toISODate(startD);
-        const isLast = idx === targetCount - 1;
-        const endISO = isLast ? todayISO : getMonthEndISO(endD.getFullYear(), endD.getMonth());
-        const isSingleMonth = startOff === endOff;
-        const label = isSingleMonth
-          ? monthsDiff > 11
-            ? formatShortMonthYear(startISO, lang)
-            : formatShortMonth(startISO, lang)
-          : formatShortMonthYear(endISO, lang);
-        const rangeLabel = isSingleMonth
-          ? formatShortMonthYear(startISO, lang)
-          : `${formatShortMonthYear(startISO, lang)} – ${formatShortMonthYear(endISO, lang)}`;
-        pts.push(aggregateBucket(startISO, endISO, label, rangeLabel));
-      }
-      return { catRangeLabel: t.common.allTime, catTrendPoints: pts };
-    }
-
+    // Custom date range (up to 6 clean buckets, or daily bars when <= 7 days)
     const safeStart =
       catCustomStart && catCustomEnd && catCustomStart <= catCustomEnd
         ? catCustomStart
@@ -915,7 +1076,7 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
       pts.push(aggregateBucket(safeStart, safeEnd, lbl, formatDisplayDate(safeEnd, lang)));
     } else {
       const totalDays = diffDays + 1;
-      const steps = Math.min(6, totalDays);
+      const steps = Math.min(totalDays <= 7 ? totalDays : 6, totalDays);
       for (let i = 0; i < steps; i++) {
         const startDayOff = Math.floor((i * totalDays) / steps);
         const endDayOff = Math.floor(((i + 1) * totalDays) / steps) - 1;
@@ -949,25 +1110,28 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
     };
   }, [
     catTrendFilter,
+    catOffset,
     catCustomStart,
     catCustomEnd,
     todayISO,
-    earliestCategoryTxDate,
     matchingCategoryTransactions,
     lang,
-    t.modals.lastSixMonths,
-    t.modals.yearlyTrend,
-    t.common.allTime,
   ]);
 
   const catSummaryStats = useMemo(() => {
     const total = catTrendPoints.reduce((acc, pt) => acc + pt.value, 0);
     const totalEntries = catTrendPoints.reduce((acc, pt) => acc + pt.count, 0);
-    const avg = catTrendPoints.length > 0 ? total / catTrendPoints.length : 0;
+    const activeNonZeroCount =
+      catTrendFilter === 'daily'
+        ? Math.max(1, catTrendPoints.filter((pt) => pt.value > 0).length)
+        : Math.max(1, catTrendPoints.length);
+    const avg = catTrendPoints.length > 0 ? total / activeNonZeroCount : 0;
     let peakPoint: CategoryTrendPoint | null = null;
-    catTrendPoints.forEach((pt) => {
+    let peakIndex = -1;
+    catTrendPoints.forEach((pt, idx) => {
       if (!peakPoint || pt.value > peakPoint.value) {
         peakPoint = pt;
+        peakIndex = idx;
       }
     });
     return {
@@ -975,48 +1139,98 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
       avg: Number(avg.toPrecision(12)),
       totalEntries,
       peakPoint: peakPoint as CategoryTrendPoint | null,
+      peakIndex: peakPoint && (peakPoint as CategoryTrendPoint).value > 0 ? peakIndex : -1,
     };
-  }, [catTrendPoints]);
+  }, [catTrendPoints, catTrendFilter]);
 
-  const catGeometry = useMemo(() => {
+  // Bar geometry for Chart 2 (adapts seamlessly from 6 wide bars to 31 crisp daily bars)
+  const catBarGeometry = useMemo(() => {
     const width = 360;
-    const height = 140;
-    const padX = 16;
-    const padY = 18;
+    const height = 148;
+    const padLeft = 36;
+    const padRight = 10;
+    const padTop = 16;
+    const padBottom = 10;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+    const baseY = padTop + plotH;
 
     const values = catTrendPoints.map((p) => p.value);
     const maxVal = values.length > 0 ? Math.max(...values, 0) : 0;
+    const count = Math.max(1, catTrendPoints.length);
+    const slotW = plotW / count;
+    const isDense = count > 10;
+    const barW = isDense
+      ? Math.max(4, Math.min(8, slotW * 0.66))
+      : Math.min(28, Math.max(12, slotW * 0.54));
 
-    const coords = catTrendPoints.map((pt, idx) => {
-      const x =
-        catTrendPoints.length <= 1
-          ? width / 2
-          : padX + (idx / (catTrendPoints.length - 1)) * (width - padX * 2);
-      const y =
-        maxVal <= 0
-          ? height - padY
-          : height - padY - (pt.value / maxVal) * (height - padY * 2);
-      return { ...pt, x, y };
+    const bars = catTrendPoints.map((pt, idx) => {
+      const slotX = padLeft + idx * slotW;
+      const cx = slotX + slotW / 2;
+      const barH =
+        maxVal <= 0 || pt.value <= 0
+          ? 2
+          : Math.max(4, (pt.value / maxVal) * plotH);
+      const y = baseY - barH;
+      return {
+        ...pt,
+        slotX,
+        slotW,
+        cx,
+        x: cx - barW / 2,
+        y,
+        width: barW,
+        height: barH,
+      };
     });
 
-    const linePath = coords
-      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-      .join(' ');
+    const ticks: Array<{ y: number; label: string; isZero: boolean }> =
+      maxVal <= 0
+        ? [{ y: baseY, label: '0', isZero: true }]
+        : [
+            { y: padTop, label: formatCompactAxisTick(maxVal), isZero: false },
+            { y: padTop + plotH / 2, label: formatCompactAxisTick(maxVal / 2), isZero: false },
+            { y: baseY, label: '0', isZero: true },
+          ];
 
-    const areaPath =
-      coords.length > 1 && maxVal > 0
-        ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${height - padY} L ${coords[0].x.toFixed(1)} ${height - padY} Z`
-        : '';
-
-    return { width, height, padX, padY, coords, linePath, areaPath, maxVal };
+    return { width, height, padLeft, padRight, padTop, padBottom, baseY, bars, ticks, isDense };
   }, [catTrendPoints]);
 
+  // Default selected bar: peak bar if daily has activity, else latest bar
+  const defaultCatIdx = useMemo(() => {
+    if (catBarGeometry.bars.length === 0) return -1;
+    if (catTrendFilter === 'daily' && catSummaryStats.peakIndex >= 0) {
+      return catSummaryStats.peakIndex;
+    }
+    return catBarGeometry.bars.length - 1;
+  }, [catBarGeometry.bars.length, catTrendFilter, catSummaryStats.peakIndex]);
+
   const activeCatIdx =
-    selectedCatIdx !== null && selectedCatIdx < catGeometry.coords.length
+    selectedCatIdx !== null && selectedCatIdx < catBarGeometry.bars.length
       ? selectedCatIdx
-      : catGeometry.coords.length - 1;
-  const activeCatPoint = catGeometry.coords[activeCatIdx] || null;
+      : defaultCatIdx;
+  const activeCatPoint = activeCatIdx >= 0 ? catBarGeometry.bars[activeCatIdx] || null : null;
   const catTheme = CATEGORY_TREND_THEME[catTrendType];
+
+  const catFilterOptions: Array<{ id: CategoryBarFilter; label: string }> = [
+    { id: 'daily', label: t.modals.chartDaily1M },
+    { id: 'monthly', label: t.modals.chartMonthly6M },
+    { id: 'yearly', label: t.modals.chartYearly6Y },
+    { id: 'custom', label: t.common.custom },
+  ];
+  const activeCatFilterLabel =
+    catFilterOptions.find((o) => o.id === catTrendFilter)?.label || t.modals.chartMonthly6M;
+
+  // Decide which X-axis labels to show when dense (daily 1M: 1, 5, 10, 15, 20, 25, last)
+  const dailyTickIndices = useMemo(() => {
+    const n = catBarGeometry.bars.length;
+    if (n <= 10) return null;
+    const set = new Set<number>([0, n - 1]);
+    for (let day = 5; day < n; day += 5) {
+      if (n - day >= 3) set.add(day - 1);
+    }
+    return set;
+  }, [catBarGeometry.bars.length]);
 
   const handleOpenCategoryDrilldown = () => {
     if (!onSelectDrilldown) return;
@@ -1037,15 +1251,67 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
 
   return (
     <div className="no-scrollbar min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5 pb-1">
-      {/* ==================== 1. HISTORY TREND CHART (NET WORTH / WALLETS / SAVINGS / LENT / LIABILITIES) ==================== */}
-      <section className="rounded-[18px] border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      {/* ==================== 1. NET WORTH HISTORY BAR CHART ==================== */}
+      <section className="rounded-[20px] border border-emerald-900/10 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        {/* Header + Single Compact Dropdown Filter */}
         <div className="mb-2.5 flex items-center justify-between gap-2">
-          <h4 className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
+          <h4 className="truncate text-sm font-extrabold text-[#102A43] dark:text-slate-100">
             {t.modals.netWorthHistoryTitle}
           </h4>
-          <span className="shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            {historyRangeLabel}
-          </span>
+
+          <div ref={historyMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryMenuOpen((prev) => !prev);
+                setCatMenuOpen(false);
+              }}
+              aria-haspopup="listbox"
+              aria-expanded={historyMenuOpen}
+              className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-xl border border-emerald-200 bg-[#F4FAF6] px-2.5 py-1 text-[11px] font-bold text-[#14532d] transition-colors hover:bg-emerald-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+            >
+              <span className="whitespace-nowrap">{activeHistoryFilterLabel}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                  historyMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {historyMenuOpen && (
+              <div
+                role="listbox"
+                aria-label={t.modals.selectTimePeriod}
+                className="absolute right-0 top-full z-30 mt-1.5 min-w-[152px] rounded-xl border border-slate-200/90 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+              >
+                {historyFilterOptions.map((opt) => {
+                  const isActive = historyFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setHistoryFilter(opt.id);
+                        setHistoryOffset(0);
+                        setSelectedHistoryIdx(null);
+                        setHistoryMenuOpen(false);
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                        isActive
+                          ? 'bg-[#F4FAF6] font-bold text-[#15803d] dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'text-slate-600 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      {isActive && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 5-Group Switcher: Net Worth | Wallets | Savings | Lent | Liabilities */}
@@ -1106,39 +1372,9 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
           </div>
         )}
 
-        {/* 4-Option Time Period Filter Bar */}
-        <div
-          role="tablist"
-          aria-label={t.modals.selectTimePeriod}
-          className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-slate-200/80 bg-[#F7FAF8] p-1 dark:border-slate-800 dark:bg-slate-950/70"
-        >
-          {historyFilterTabs.map((tab) => {
-            const isActive = historyFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => {
-                  setHistoryFilter(tab.id);
-                  setSelectedHistoryIdx(null);
-                }}
-                className={`min-h-[32px] cursor-pointer whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
-                  isActive
-                    ? 'bg-white font-bold text-[#146C43] shadow-xs dark:bg-slate-800 dark:text-emerald-400'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="block truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* Custom Date Range Pickers */}
         {historyFilter === 'custom' && (
-          <div className="mb-3 grid grid-cols-2 gap-2">
+          <div className="mb-2.5 grid grid-cols-2 gap-2">
             <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               <span>{t.modals.startDateLabel}</span>
               <input
@@ -1169,163 +1405,290 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
           </div>
         )}
 
-        {/* Interactive SVG Area + Line Chart */}
-        <div className="rounded-xl border border-slate-200/75 bg-[#F8FAF9] p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-          <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-            <span className="truncate text-slate-500 dark:text-slate-400">
-              {activeHistoryPoint
-                ? `${activeHistoryTargetLabel} · ${formatDisplayDate(activeHistoryPoint.date, lang)}`
-                : t.modals.tapPointToInspect}
-            </span>
-            {activeHistoryPoint && (
-              <strong
-                className={`font-mono-num shrink-0 font-bold tabular-nums ${
-                  activeHistoryPoint.value < 0
-                    ? 'text-[#D94848] dark:text-rose-400'
-                    : historyTheme.textClass
-                }`}
-              >
-                {formatMoney(activeHistoryPoint.value, currency)}
-              </strong>
+        {/* Swipeable Interactive SVG Bar Chart */}
+        <div
+          {...historySwipe.bind}
+          className="select-none overflow-hidden rounded-xl border border-slate-200/75 bg-[#F8FAF9] p-2.5 dark:border-slate-800 dark:bg-slate-950/60"
+        >
+          {/* Range Stepper Bar */}
+          <div className="mb-2 flex items-center justify-between gap-2 border-b border-dashed border-slate-200/80 pb-1.5 dark:border-slate-800">
+            <div className="flex min-w-0 items-center gap-1">
+              {historyFilter !== 'custom' && (
+                <button
+                  type="button"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => stepHistoryPeriod(-1)}
+                  aria-label="Previous period"
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-white hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <span className="truncate text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                {historyRangeLabel}
+              </span>
+              {historyFilter !== 'custom' && (
+                <button
+                  type="button"
+                  disabled={historyOffset >= 0}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => stepHistoryPeriod(1)}
+                  aria-label="Next period"
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-white hover:text-slate-900 disabled:cursor-default disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {historyFilter !== 'custom' && (
+              <span className="shrink-0 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                {t.modals.chartSwipeHint}
+              </span>
             )}
           </div>
 
-          <svg
-            viewBox={`0 0 ${historyGeometry.width} ${historyGeometry.height}`}
-            role="img"
-            aria-label={`${t.modals.netWorthHistoryTitle} — ${activeHistoryTargetLabel}`}
-            className="block h-[136px] w-full overflow-visible"
+          <div
+            style={{ transform: `translateX(${historySwipe.swipeX}px)` }}
+            className={!historySwipe.isSwiping ? 'transition-transform duration-200 ease-out' : ''}
           >
-            <defs>
-              <linearGradient
-                id={`nw-area-${chartGradId}-${historyGroup}`}
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="1"
-              >
-                <stop offset="0%" stopColor={historyTheme.strokeHex} stopOpacity="0.24" />
-                <stop offset="100%" stopColor={historyTheme.strokeHex} stopOpacity="0.01" />
-              </linearGradient>
-            </defs>
-
-            <line
-              x1={historyGeometry.padX}
-              y1={historyGeometry.height - historyGeometry.padY}
-              x2={historyGeometry.width - historyGeometry.padX}
-              y2={historyGeometry.height - historyGeometry.padY}
-              className="stroke-slate-300/80 dark:stroke-slate-700/80"
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
-
-            {historyGeometry.zeroY !== null && (
-              <line
-                x1={historyGeometry.padX}
-                y1={historyGeometry.zeroY}
-                x2={historyGeometry.width - historyGeometry.padX}
-                y2={historyGeometry.zeroY}
-                className="stroke-slate-400/50 dark:stroke-slate-600/60"
-                strokeWidth="1"
-                strokeDasharray="2 3"
-              />
-            )}
-
-            {historyGeometry.areaPath && (
-              <path
-                d={historyGeometry.areaPath}
-                fill={`url(#nw-area-${chartGradId}-${historyGroup})`}
-              />
-            )}
-
-            {historyGeometry.linePath && (
-              <path
-                d={historyGeometry.linePath}
-                fill="none"
-                stroke={historyTheme.strokeHex}
-                className={historyTheme.strokeDarkClass}
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-
-            {activeHistoryPoint && (
-              <line
-                x1={activeHistoryPoint.x}
-                y1={activeHistoryPoint.y}
-                x2={activeHistoryPoint.x}
-                y2={historyGeometry.height - historyGeometry.padY}
-                stroke={historyTheme.strokeHex}
-                className={`opacity-25 ${historyTheme.strokeDarkClass}`}
-                strokeWidth="1"
-                strokeDasharray="2 2"
-              />
-            )}
-
-            {historyGeometry.coords.map((pt, idx) => {
-              const isSelected = idx === activeHistoryIdx;
-              return (
-                <g
-                  key={`${pt.date}-${idx}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${pt.label}: ${formatMoney(pt.value, currency)}`}
-                  onClick={() => setSelectedHistoryIdx(idx)}
-                  onMouseEnter={() => setSelectedHistoryIdx(idx)}
-                  onFocus={() => setSelectedHistoryIdx(idx)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedHistoryIdx(idx);
-                    }
-                  }}
-                  className="cursor-pointer outline-none"
-                >
-                  <circle cx={pt.x} cy={pt.y} r="15" fill="transparent" />
-                  {isSelected && (
-                    <circle cx={pt.x} cy={pt.y} r="8.5" className={historyTheme.haloFillClass} />
+            {/* Selected Bar Inspector */}
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+              <span className="truncate text-slate-500 dark:text-slate-400">
+                {activeHistoryPoint
+                  ? `${activeHistoryTargetLabel} · ${formatDisplayDate(activeHistoryPoint.date, lang)}`
+                  : t.modals.tapBarToInspect}
+              </span>
+              {activeHistoryPoint && (
+                <div className="flex shrink-0 items-baseline gap-1.5">
+                  <strong
+                    className={`font-mono-num font-extrabold tabular-nums ${
+                      activeHistoryPoint.value < 0
+                        ? 'text-[#D94848] dark:text-rose-400'
+                        : historyTheme.textClass
+                    }`}
+                  >
+                    {formatMoney(activeHistoryPoint.value, currency)}
+                  </strong>
+                  {activeHistoryDelta !== null && activeHistoryDelta !== 0 && (
+                    <span
+                      className={`font-mono-num text-[10px] font-bold tabular-nums ${
+                        activeHistoryDelta > 0
+                          ? historyGroup === 'liabilities'
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : 'text-[#15803d] dark:text-emerald-400'
+                          : historyGroup === 'liabilities'
+                          ? 'text-[#15803d] dark:text-emerald-400'
+                          : 'text-rose-500 dark:text-rose-400'
+                      }`}
+                    >
+                      {activeHistoryDelta > 0 ? '+' : '−'}
+                      {formatMoney(Math.abs(activeHistoryDelta), currency)}
+                    </span>
                   )}
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isSelected ? '5' : '3.8'}
-                    className={historyTheme.dotFillClass}
-                    strokeWidth="2"
-                  />
-                </g>
-              );
-            })}
-          </svg>
+                </div>
+              )}
+            </div>
 
-          <div className="mt-1.5 flex items-center justify-between px-0.5 text-[10px] font-medium text-slate-400 dark:text-slate-500">
-            {historyGeometry.coords.map((pt, idx) => (
-              <button
-                key={`hlbl-${pt.date}-${idx}`}
-                type="button"
-                onClick={() => setSelectedHistoryIdx(idx)}
-                className={`cursor-pointer truncate px-0.5 transition-colors ${
-                  idx === activeHistoryIdx
-                    ? `font-bold ${historyTheme.textClass}`
-                    : 'hover:text-slate-600 dark:hover:text-slate-300'
-                }`}
-              >
-                {pt.label}
-              </button>
-            ))}
+            {/* SVG Bar Plot */}
+            <svg
+              viewBox={`0 0 ${historyBarGeometry.width} ${historyBarGeometry.height}`}
+              role="img"
+              aria-label={`${t.modals.netWorthHistoryTitle} — ${activeHistoryTargetLabel}`}
+              className="block h-[144px] w-full overflow-visible"
+            >
+              {/* Horizontal Gridlines + Compact Y-Axis Labels */}
+              {historyBarGeometry.ticks.map((tick, idx) => (
+                <g key={`htick-${idx}`}>
+                  <line
+                    x1={historyBarGeometry.padLeft}
+                    y1={tick.y}
+                    x2={historyBarGeometry.width - historyBarGeometry.padRight}
+                    y2={tick.y}
+                    className={
+                      tick.isZero
+                        ? 'stroke-slate-300 dark:stroke-slate-700'
+                        : 'stroke-slate-200/80 dark:stroke-slate-800'
+                    }
+                    strokeWidth={tick.isZero ? '1.1' : '0.9'}
+                    strokeDasharray={tick.isZero ? undefined : '3 3'}
+                  />
+                  <text
+                    x={historyBarGeometry.padLeft - 5}
+                    y={tick.y + 3}
+                    textAnchor="end"
+                    className="fill-slate-400 text-[9px] font-semibold dark:fill-slate-500"
+                  >
+                    {tick.label}
+                  </text>
+                </g>
+              ))}
+
+              {/* Bars */}
+              {historyBarGeometry.bars.map((bar, idx) => {
+                const isSelected = idx === activeHistoryIdx;
+                const fillClass = bar.isNegative
+                  ? isSelected
+                    ? 'fill-[#E11D48] dark:fill-rose-400'
+                    : 'fill-[#E11D48]/65 dark:fill-rose-400/55'
+                  : isSelected
+                  ? historyTheme.barFillClass
+                  : historyTheme.barSoftFillClass;
+
+                return (
+                  <g
+                    key={`hbar-${bar.date}-${idx}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${bar.label}: ${formatMoney(bar.value, currency)}`}
+                    onClick={() => {
+                      if (!historySwipe.didSwipeRef.current) setSelectedHistoryIdx(idx);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedHistoryIdx(idx);
+                      }
+                    }}
+                    className="cursor-pointer outline-none"
+                  >
+                    {/* Subtle column highlight for active bar */}
+                    {isSelected && (
+                      <rect
+                        x={bar.slotX + 2}
+                        y={historyBarGeometry.padTop - 4}
+                        width={Math.max(0, bar.slotW - 4)}
+                        height={
+                          historyBarGeometry.height -
+                          historyBarGeometry.padTop -
+                          historyBarGeometry.padBottom +
+                          8
+                        }
+                        rx="6"
+                        className={historyTheme.highlightColClass}
+                      />
+                    )}
+
+                    {/* Generous transparent hit area */}
+                    <rect
+                      x={bar.slotX}
+                      y={0}
+                      width={bar.slotW}
+                      height={historyBarGeometry.height}
+                      fill="transparent"
+                    />
+
+                    {/* Rounded Bar */}
+                    <rect
+                      x={bar.x}
+                      y={bar.y}
+                      width={bar.width}
+                      height={bar.height}
+                      rx={bar.width > 14 ? 5 : 3}
+                      className={`${fillClass} transition-all duration-200`}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Aligned X-Axis Labels */}
+            <div
+              className="mt-1 grid items-center text-center text-[10px] font-medium text-slate-400 dark:text-slate-500"
+              style={{
+                paddingLeft: '10%',
+                paddingRight: '2.5%',
+                gridTemplateColumns: `repeat(${Math.max(1, historyBarGeometry.bars.length)}, minmax(0, 1fr))`,
+              }}
+            >
+              {historyBarGeometry.bars.map((bar, idx) => (
+                <button
+                  key={`hlbl-${bar.date}-${idx}`}
+                  type="button"
+                  onClick={() => setSelectedHistoryIdx(idx)}
+                  className={`cursor-pointer truncate px-0.5 transition-colors ${
+                    idx === activeHistoryIdx
+                      ? `font-bold ${
+                          bar.isNegative
+                            ? 'text-[#D94848] dark:text-rose-400'
+                            : historyTheme.textClass
+                        }`
+                      : 'hover:text-slate-600 dark:hover:text-slate-300'
+                  }`}
+                >
+                  {bar.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* ==================== 2. CATEGORY INCOME & EXPENSE HISTORY TREND ==================== */}
-      <section className="rounded-[18px] border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      {/* ==================== 2. CATEGORY INCOME & EXPENSE BAR CHART ==================== */}
+      <section className="rounded-[20px] border border-emerald-900/10 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        {/* Header + Single Compact Dropdown Filter */}
         <div className="mb-2.5 flex items-center justify-between gap-2">
-          <h4 className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
+          <h4 className="truncate text-sm font-extrabold text-[#102A43] dark:text-slate-100">
             {t.modals.categoryTrendTitle}
           </h4>
-          <span className="shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            {catRangeLabel}
-          </span>
+
+          <div ref={catMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCatMenuOpen((prev) => !prev);
+                setHistoryMenuOpen(false);
+              }}
+              aria-haspopup="listbox"
+              aria-expanded={catMenuOpen}
+              className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] ${catTheme.filterBtnClass}`}
+            >
+              <span className="whitespace-nowrap">{activeCatFilterLabel}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                  catMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {catMenuOpen && (
+              <div
+                role="listbox"
+                aria-label={t.modals.selectTimePeriod}
+                className="absolute right-0 top-full z-30 mt-1.5 min-w-[152px] rounded-xl border border-slate-200/90 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+              >
+                {catFilterOptions.map((opt) => {
+                  const isActive = catTrendFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setCatTrendFilter(opt.id);
+                        setCatOffset(0);
+                        setSelectedCatIdx(null);
+                        setCatMenuOpen(false);
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                        isActive
+                          ? catTrendType === 'expense'
+                            ? 'bg-rose-50 font-bold text-[#BE123C] dark:bg-rose-950/50 dark:text-rose-300'
+                            : 'bg-[#F4FAF6] font-bold text-[#15803d] dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'text-slate-600 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      {isActive && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Expense | Income Segmented Switcher */}
@@ -1393,7 +1756,7 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
           </div>
         )}
 
-        {/* Sub-category Selector Strip (Expense Categories with Sub-categories) */}
+        {/* Sub-category Selector Strip */}
         {subCategoryOptions.length > 1 && (
           <div className="no-scrollbar mb-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {subCategoryOptions.map((sub) => {
@@ -1419,39 +1782,9 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
           </div>
         )}
 
-        {/* 4-Option Time Period Filter Bar */}
-        <div
-          role="tablist"
-          aria-label={t.modals.selectTimePeriod}
-          className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-slate-200/80 bg-[#F7FAF8] p-1 dark:border-slate-800 dark:bg-slate-950/70"
-        >
-          {historyFilterTabs.map((tab) => {
-            const isActive = catTrendFilter === tab.id;
-            return (
-              <button
-                key={`cat-filter-${tab.id}`}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => {
-                  setCatTrendFilter(tab.id);
-                  setSelectedCatIdx(null);
-                }}
-                className={`min-h-[32px] cursor-pointer whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] ${
-                  isActive
-                    ? catTheme.tabActiveClass
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="block truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* Custom Date Range Pickers */}
         {catTrendFilter === 'custom' && (
-          <div className="mb-3 grid grid-cols-2 gap-2">
+          <div className="mb-2.5 grid grid-cols-2 gap-2">
             <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               <span>{t.modals.startDateLabel}</span>
               <input
@@ -1482,8 +1815,8 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
           </div>
         )}
 
-        {/* Period Summary Strip (Unboxed Tabular Metrics with Hairline Dividers) */}
-        <div className="mb-3 grid grid-cols-3 divide-x divide-slate-200/80 border-y border-slate-200/75 py-2 dark:divide-slate-800 dark:border-slate-800">
+        {/* Period Summary Strip */}
+        <div className="mb-2.5 grid grid-cols-3 divide-x divide-slate-200/80 border-y border-slate-200/75 py-2 dark:divide-slate-800 dark:border-slate-800">
           <div className="pr-2">
             <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
               {t.modals.chartPeriodTotal}
@@ -1515,149 +1848,253 @@ export const NetWorthChartsPanel: React.FC<NetWorthChartsPanelProps> = ({
           </div>
         </div>
 
-        {/* Interactive SVG Area + Line Chart */}
-        <div className="rounded-xl border border-slate-200/75 bg-[#F8FAF9] p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-          <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-            <span className="truncate text-slate-500 dark:text-slate-400">
-              {activeCatPoint
-                ? `${activeCatTargetLabel} · ${activeCatPoint.rangeLabel}${
-                    activeCatPoint.count > 0
-                      ? ` · ${activeCatPoint.count} ${
-                          activeCatPoint.count === 1
-                            ? t.modals.chartEntryShort
-                            : t.modals.chartEntriesShort
-                        }`
-                      : ''
-                  }`
-                : t.modals.tapPointToInspect}
-            </span>
-            {activeCatPoint && (
-              <strong
-                className={`font-mono-num shrink-0 font-bold tabular-nums ${catTheme.textClass}`}
-              >
-                {formatMoney(activeCatPoint.value, currency)}
-              </strong>
-            )}
-          </div>
-
-          <svg
-            viewBox={`0 0 ${catGeometry.width} ${catGeometry.height}`}
-            role="img"
-            aria-label={`${t.modals.categoryTrendTitle} — ${activeCatTargetLabel}`}
-            className="block h-[136px] w-full overflow-visible"
-          >
-            <defs>
-              <linearGradient
-                id={`cat-area-${chartGradId}-${catTrendType}`}
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="1"
-              >
-                <stop offset="0%" stopColor={catTheme.strokeHex} stopOpacity="0.24" />
-                <stop offset="100%" stopColor={catTheme.strokeHex} stopOpacity="0.01" />
-              </linearGradient>
-            </defs>
-
-            <line
-              x1={catGeometry.padX}
-              y1={catGeometry.height - catGeometry.padY}
-              x2={catGeometry.width - catGeometry.padX}
-              y2={catGeometry.height - catGeometry.padY}
-              className="stroke-slate-300/80 dark:stroke-slate-700/80"
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
-
-            {catGeometry.areaPath && (
-              <path
-                d={catGeometry.areaPath}
-                fill={`url(#cat-area-${chartGradId}-${catTrendType})`}
-              />
-            )}
-
-            {catGeometry.linePath && (
-              <path
-                d={catGeometry.linePath}
-                fill="none"
-                stroke={catTheme.strokeHex}
-                className={catTheme.strokeDarkClass}
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-
-            {activeCatPoint && (
-              <line
-                x1={activeCatPoint.x}
-                y1={activeCatPoint.y}
-                x2={activeCatPoint.x}
-                y2={catGeometry.height - catGeometry.padY}
-                stroke={catTheme.strokeHex}
-                className={`opacity-25 ${catTheme.strokeDarkClass}`}
-                strokeWidth="1"
-                strokeDasharray="2 2"
-              />
-            )}
-
-            {catGeometry.coords.map((pt, idx) => {
-              const isSelected = idx === activeCatIdx;
-              return (
-                <g
-                  key={`cat-pt-${pt.startISO}-${idx}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${pt.rangeLabel}: ${formatMoney(pt.value, currency)}`}
-                  onClick={() => setSelectedCatIdx(idx)}
-                  onMouseEnter={() => setSelectedCatIdx(idx)}
-                  onFocus={() => setSelectedCatIdx(idx)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedCatIdx(idx);
-                    }
-                  }}
-                  className="cursor-pointer outline-none"
+        {/* Swipeable Interactive SVG Bar Chart */}
+        <div
+          {...catSwipe.bind}
+          className="select-none overflow-hidden rounded-xl border border-slate-200/75 bg-[#F8FAF9] p-2.5 dark:border-slate-800 dark:bg-slate-950/60"
+        >
+          {/* Range Stepper Bar */}
+          <div className="mb-2 flex items-center justify-between gap-2 border-b border-dashed border-slate-200/80 pb-1.5 dark:border-slate-800">
+            <div className="flex min-w-0 items-center gap-1">
+              {catTrendFilter !== 'custom' && (
+                <button
+                  type="button"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => stepCatPeriod(-1)}
+                  aria-label="Previous period"
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-white hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                 >
-                  <circle cx={pt.x} cy={pt.y} r="15" fill="transparent" />
-                  {isSelected && (
-                    <circle cx={pt.x} cy={pt.y} r="8.5" className={catTheme.haloFillClass} />
-                  )}
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isSelected ? '5' : '3.8'}
-                    className={catTheme.dotFillClass}
-                    strokeWidth="2"
-                  />
-                </g>
-              );
-            })}
-          </svg>
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <span className="truncate text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                {catRangeLabel}
+              </span>
+              {catTrendFilter !== 'custom' && (
+                <button
+                  type="button"
+                  disabled={catOffset >= 0}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => stepCatPeriod(1)}
+                  aria-label="Next period"
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-white hover:text-slate-900 disabled:cursor-default disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
 
-          <div className="mt-1.5 flex items-center justify-between px-0.5 text-[10px] font-medium text-slate-400 dark:text-slate-500">
-            {catGeometry.coords.map((pt, idx) => (
-              <button
-                key={`cat-lbl-${pt.startISO}-${idx}`}
-                type="button"
-                onClick={() => setSelectedCatIdx(idx)}
-                className={`cursor-pointer truncate px-0.5 transition-colors ${
-                  idx === activeCatIdx
-                    ? `font-bold ${catTheme.textClass}`
-                    : 'hover:text-slate-600 dark:hover:text-slate-300'
-                }`}
-              >
-                {pt.label}
-              </button>
-            ))}
+            {catTrendFilter !== 'custom' && (
+              <span className="shrink-0 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                {t.modals.chartSwipeHint}
+              </span>
+            )}
           </div>
 
-          {catSummaryStats.totalEntries === 0 && (
-            <p className="mt-2 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
-              {t.modals.chartNoCategoryActivity}
-            </p>
-          )}
+          <div
+            style={{ transform: `translateX(${catSwipe.swipeX}px)` }}
+            className={!catSwipe.isSwiping ? 'transition-transform duration-200 ease-out' : ''}
+          >
+            {/* Selected Bar Inspector */}
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+              <span className="truncate text-slate-500 dark:text-slate-400">
+                {activeCatPoint
+                  ? `${activeCatTargetLabel} · ${activeCatPoint.rangeLabel}${
+                      activeCatPoint.count > 0
+                        ? ` · ${activeCatPoint.count} ${
+                            activeCatPoint.count === 1
+                              ? t.modals.chartEntryShort
+                              : t.modals.chartEntriesShort
+                          }`
+                        : ''
+                    }`
+                  : t.modals.tapBarToInspect}
+              </span>
+              {activeCatPoint && (
+                <strong
+                  className={`font-mono-num shrink-0 font-extrabold tabular-nums ${catTheme.textClass}`}
+                >
+                  {formatMoney(activeCatPoint.value, currency)}
+                </strong>
+              )}
+            </div>
+
+            {/* SVG Bar Plot */}
+            <svg
+              viewBox={`0 0 ${catBarGeometry.width} ${catBarGeometry.height}`}
+              role="img"
+              aria-label={`${t.modals.categoryTrendTitle} — ${activeCatTargetLabel}`}
+              className="block h-[144px] w-full overflow-visible"
+            >
+              {/* Horizontal Gridlines + Compact Y-Axis Labels */}
+              {catBarGeometry.ticks.map((tick, idx) => (
+                <g key={`ctick-${idx}`}>
+                  <line
+                    x1={catBarGeometry.padLeft}
+                    y1={tick.y}
+                    x2={catBarGeometry.width - catBarGeometry.padRight}
+                    y2={tick.y}
+                    className={
+                      tick.isZero
+                        ? 'stroke-slate-300 dark:stroke-slate-700'
+                        : 'stroke-slate-200/80 dark:stroke-slate-800'
+                    }
+                    strokeWidth={tick.isZero ? '1.1' : '0.9'}
+                    strokeDasharray={tick.isZero ? undefined : '3 3'}
+                  />
+                  <text
+                    x={catBarGeometry.padLeft - 5}
+                    y={tick.y + 3}
+                    textAnchor="end"
+                    className="fill-slate-400 text-[9px] font-semibold dark:fill-slate-500"
+                  >
+                    {tick.label}
+                  </text>
+                </g>
+              ))}
+
+              {/* Bars */}
+              {catBarGeometry.bars.map((bar, idx) => {
+                const isSelected = idx === activeCatIdx;
+                const isPeak = idx === catSummaryStats.peakIndex && bar.value > 0;
+                const isZero = bar.value <= 0;
+                const fillClass = isZero
+                  ? 'fill-slate-200/90 dark:fill-slate-800'
+                  : isSelected || isPeak
+                  ? catTheme.barFillClass
+                  : catTheme.barSoftFillClass;
+
+                return (
+                  <g
+                    key={`cbar-${bar.startISO}-${idx}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${bar.rangeLabel}: ${formatMoney(bar.value, currency)}`}
+                    onClick={() => {
+                      if (!catSwipe.didSwipeRef.current) setSelectedCatIdx(idx);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedCatIdx(idx);
+                      }
+                    }}
+                    className="cursor-pointer outline-none"
+                  >
+                    {/* Active Column Highlight */}
+                    {isSelected && (
+                      <rect
+                        x={bar.slotX + (catBarGeometry.isDense ? 0.5 : 2)}
+                        y={catBarGeometry.padTop - 4}
+                        width={Math.max(2, bar.slotW - (catBarGeometry.isDense ? 1 : 4))}
+                        height={
+                          catBarGeometry.height -
+                          catBarGeometry.padTop -
+                          catBarGeometry.padBottom +
+                          8
+                        }
+                        rx={catBarGeometry.isDense ? 3 : 6}
+                        className={catTheme.highlightColClass}
+                      />
+                    )}
+
+                    {/* Generous transparent hit area */}
+                    <rect
+                      x={bar.slotX}
+                      y={0}
+                      width={bar.slotW}
+                      height={catBarGeometry.height}
+                      fill="transparent"
+                    />
+
+                    {/* Rounded Bar */}
+                    <rect
+                      x={bar.x}
+                      y={bar.y}
+                      width={bar.width}
+                      height={bar.height}
+                      rx={catBarGeometry.isDense ? 2 : bar.width > 14 ? 5 : 3}
+                      className={`${fillClass} transition-all duration-200`}
+                    />
+
+                    {/* Subtle Peak Indicator Dot */}
+                    {isPeak && (
+                      <circle
+                        cx={bar.cx}
+                        cy={Math.max(4, bar.y - 5)}
+                        r={catBarGeometry.isDense ? 2.2 : 2.8}
+                        className={catTheme.peakDotClass}
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Aligned X-Axis Labels */}
+            {dailyTickIndices ? (
+              <div
+                className="relative mt-1 h-4 text-[9.5px] font-medium text-slate-400 dark:text-slate-500"
+                style={{ paddingLeft: '10%', paddingRight: '2.5%' }}
+              >
+                <div className="relative h-full w-full">
+                  {catBarGeometry.bars.map((bar, idx) => {
+                    if (!dailyTickIndices.has(idx) && idx !== activeCatIdx) return null;
+                    const leftPct =
+                      ((idx + 0.5) / Math.max(1, catBarGeometry.bars.length)) * 100;
+                    const isSelected = idx === activeCatIdx;
+                    return (
+                      <button
+                        key={`clbl-d-${bar.startISO}-${idx}`}
+                        type="button"
+                        onClick={() => setSelectedCatIdx(idx)}
+                        style={{ left: `${leftPct}%` }}
+                        className={`absolute top-0 -translate-x-1/2 cursor-pointer whitespace-nowrap px-0.5 transition-colors ${
+                          isSelected
+                            ? `z-10 rounded bg-[#F8FAF9] font-bold dark:bg-slate-950 ${catTheme.textClass}`
+                            : 'hover:text-slate-600 dark:hover:text-slate-300'
+                        }`}
+                      >
+                        {bar.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div
+                className="mt-1 grid items-center text-center text-[10px] font-medium text-slate-400 dark:text-slate-500"
+                style={{
+                  paddingLeft: '10%',
+                  paddingRight: '2.5%',
+                  gridTemplateColumns: `repeat(${Math.max(1, catBarGeometry.bars.length)}, minmax(0, 1fr))`,
+                }}
+              >
+                {catBarGeometry.bars.map((bar, idx) => (
+                  <button
+                    key={`clbl-${bar.startISO}-${idx}`}
+                    type="button"
+                    onClick={() => setSelectedCatIdx(idx)}
+                    className={`cursor-pointer truncate px-0.5 transition-colors ${
+                      idx === activeCatIdx
+                        ? `font-bold ${catTheme.textClass}`
+                        : 'hover:text-slate-600 dark:hover:text-slate-300'
+                    }`}
+                  >
+                    {bar.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {catSummaryStats.totalEntries === 0 && (
+              <p className="mt-2 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                {t.modals.chartNoCategoryActivity}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Drilldown Link to View Raw Transactions */}
