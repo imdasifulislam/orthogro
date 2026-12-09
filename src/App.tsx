@@ -7716,6 +7716,54 @@ function OrthoGroApp() {
           setEditingSavingGoal(goal || null);
           setShowSavingGoalsModal(true);
         }}
+        onQuickAddSaving={(account, goalTitle) => {
+          if (isReadOnlyPartner) {
+            notify('info', t.sharing.readOnlyToast);
+            return;
+          }
+          const targetTo = account || workspace.savingsList[0] || allAccountOptions[0] || 'Cash';
+          const sourceFrom =
+            workspace.wallets.find((w) => w !== targetTo) ||
+            allAccountOptions.find((a) => a !== targetTo) ||
+            workspace.wallets[0] ||
+            'Cash';
+          setGoalsOverviewTab(null);
+          setPendingRecurringBillId(null);
+          setEntries([
+            {
+              ...defaultEntry,
+              type: 'transfer',
+              fromWallet: sourceFrom,
+              toWallet: targetTo,
+              title: goalTitle || targetTo,
+              category: '',
+              subCategory: '',
+            },
+          ]);
+          setTxSubTab('new');
+          setShowTxTypeDrawer(false);
+          setShowTxFormDrawer(true);
+        }}
+        onStartAddingExpense={(category) => {
+          if (isReadOnlyPartner) {
+            notify('info', t.sharing.readOnlyToast);
+            return;
+          }
+          setGoalsOverviewTab(null);
+          setPendingRecurringBillId(null);
+          setEntries([
+            {
+              ...defaultEntry,
+              type: 'expense',
+              category: category || workspace.expenseCategories[0] || 'Food',
+              subCategory: '',
+              title: '',
+            },
+          ]);
+          setTxSubTab('new');
+          setShowTxTypeDrawer(false);
+          setShowTxFormDrawer(true);
+        }}
         onClose={() => setGoalsOverviewTab(null)}
       />
 
