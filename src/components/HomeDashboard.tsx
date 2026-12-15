@@ -71,6 +71,9 @@ const INCOME_CHART_COLORS = [
 
 let hasAutoCollapsedLaunchNudge = false;
 const LAUNCH_NUDGE_DURATION_MS = 8000;
+let greetingCardExpiresAt: number | null = null;
+const GREETING_CARD_VISIBLE_MS = 60_000;
+const GREETING_CARD_EXIT_MS = 380;
 
 const ScrollRevealSection: React.FC<{
   index: number;
@@ -716,6 +719,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [pieRevealed, setPieRevealed] = useState(false);
   const [budgetBarRevealed, setBudgetBarRevealed] = useState(false);
   const [savingBarRevealed, setSavingBarRevealed] = useState(false);
+  const [isGreetingDismissed, setIsGreetingDismissed] = useState(() => {
+    if (!showPriorityNudgeCard) return false;
+    if (greetingCardExpiresAt === null) {
+      greetingCardExpiresAt = Date.now() + GREETING_CARD_VISIBLE_MS;
+      return false;
+    }
+    return Date.now() >= greetingCardExpiresAt;
+  });
+  const [isGreetingClosing, setIsGreetingClosing] = useState(false);
   const [isNudgeExpanded, setIsNudgeExpanded] = useState(
     () => showPriorityNudgeCard && !hasAutoCollapsedLaunchNudge
   );
@@ -729,16 +741,54 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     if (prevShowNudgePrefRef.current === showPriorityNudgeCard) return;
     prevShowNudgePrefRef.current = showPriorityNudgeCard;
     if (showPriorityNudgeCard) {
+      greetingCardExpiresAt = Date.now() + GREETING_CARD_VISIBLE_MS;
+      setIsGreetingDismissed(false);
+      setIsGreetingClosing(false);
       setIsNudgeExpanded(true);
       setIsNudgeAutoTimerActive(false);
     } else {
+      setIsGreetingClosing(false);
       setIsNudgeExpanded(false);
       setIsNudgeAutoTimerActive(false);
     }
   }, [showPriorityNudgeCard]);
 
   useEffect(() => {
-    if (!showPriorityNudgeCard || !isNudgeExpanded || !isNudgeAutoTimerActive || isNudgePaused) {
+    if (!showPriorityNudgeCard || isGreetingDismissed) return;
+    if (greetingCardExpiresAt === null) {
+      greetingCardExpiresAt = Date.now() + GREETING_CARD_VISIBLE_MS;
+    }
+    const remainingMs = greetingCardExpiresAt - Date.now();
+    if (remainingMs <= 0) {
+      setIsGreetingDismissed(true);
+      setIsGreetingClosing(false);
+      return;
+    }
+    let unmountTimer: number | undefined;
+    const hideTimer = window.setTimeout(() => {
+      setIsGreetingClosing(true);
+      unmountTimer = window.setTimeout(() => {
+        setIsGreetingDismissed(true);
+        setIsGreetingClosing(false);
+      }, GREETING_CARD_EXIT_MS);
+    }, remainingMs);
+    return () => {
+      window.clearTimeout(hideTimer);
+      if (unmountTimer !== undefined) {
+        window.clearTimeout(unmountTimer);
+      }
+    };
+  }, [showPriorityNudgeCard, isGreetingDismissed]);
+
+  useEffect(() => {
+    if (
+      !showPriorityNudgeCard ||
+      isGreetingDismissed ||
+      isGreetingClosing ||
+      !isNudgeExpanded ||
+      !isNudgeAutoTimerActive ||
+      isNudgePaused
+    ) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -747,7 +797,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       setIsNudgeExpanded(false);
     }, LAUNCH_NUDGE_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [showPriorityNudgeCard, isNudgeExpanded, isNudgeAutoTimerActive, isNudgePaused]);
+  }, [
+    showPriorityNudgeCard,
+    isGreetingDismissed,
+    isGreetingClosing,
+    isNudgeExpanded,
+    isNudgeAutoTimerActive,
+    isNudgePaused,
+  ]);
   const [goalsCardsEntered, setGoalsCardsEntered] = useState(
     () =>
       typeof window === 'undefined' ||
@@ -3515,39 +3572,49 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 sm:space-y-5">
-      {/* Unified Compact Greeting + Auto-Collapsing Priority Nudge Card */}
-      {showPriorityNudgeCard && (
-        <section className="rounded-[24px] border border-emerald-900/10 bg-white px-4 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <h1 className="text-[19px] font-extrabold leading-tight tracking-tight text-[#14532d] sm:text-[21px] dark:text-emerald-300">
-                {greetingHeadline}
-              </h1>
-              <p className="mt-0.5 text-[12px] font-medium text-slate-500 dark:text-slate-400">
-                {t.dashboard.greetingSubtitle}
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-expanded={isNudgeExpanded}
-              aria-label={t.dashboard.showPriorityNudgeLabel}
-              onClick={() => {
-                hasAutoCollapsedLaunchNudge = true;
-                setIsNudgeAutoTimerActive(false);
-                setIsNudgePaused(false);
-                setIsNudgeExpanded((prev) => !prev);
-              }}
-              className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-emerald-900/10 bg-[#F4FAF6] text-[#15803d] transition-colors hover:bg-emerald-100/80 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-900/50 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950"
-            >
-              <ChevronDown
-                className={`h-4 w-4 transition-transform duration-300 ${
-                  isNudgeExpanded ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
+      {/* Unified Compact Greeting + Auto-Collapsing Priority Nudge Card (auto-dismisses 1 min after app launch) */}
+      {showPriorityNudgeCard && !isGreetingDismissed && (
+        <div
+          className={`grid transition-[grid-template-rows,opacity,margin] duration-[380ms] ease-out ${
+            isGreetingClosing
+              ? 'pointer-events-none -mb-4 grid-rows-[0fr] opacity-0 sm:-mb-5'
+              : 'grid-rows-[1fr] opacity-100'
+          }`}
+        >
+          <div className={isGreetingClosing ? 'min-h-0 overflow-hidden' : 'min-h-0'}>
+            <section className="rounded-[24px] border border-emerald-900/10 bg-white px-4 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h1 className="text-[19px] font-extrabold leading-tight tracking-tight text-[#14532d] sm:text-[21px] dark:text-emerald-300">
+                    {greetingHeadline}
+                  </h1>
+                  <p className="mt-0.5 text-[12px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.dashboard.greetingSubtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-expanded={isNudgeExpanded}
+                  aria-label={t.dashboard.showPriorityNudgeLabel}
+                  onClick={() => {
+                    hasAutoCollapsedLaunchNudge = true;
+                    setIsNudgeAutoTimerActive(false);
+                    setIsNudgePaused(false);
+                    setIsNudgeExpanded((prev) => !prev);
+                  }}
+                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-emerald-900/10 bg-[#F4FAF6] text-[#15803d] transition-colors hover:bg-emerald-100/80 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-emerald-900/50 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950"
+                >
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform duration-300 ${
+                      isNudgeExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+              {renderPriorityNudgePanel()}
+            </section>
           </div>
-          {renderPriorityNudgePanel()}
-        </section>
+        </div>
       )}
 
       {gridOrder.map((key, idx) => {
