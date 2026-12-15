@@ -63,9 +63,21 @@ service cloud.firestore {
       return request.auth.token.email is string ? request.auth.token.email.lower() : '';
     }
 
+    function isValidBudgetRule(rule) {
+      return rule is map
+        && rule.keys().hasAll(['presetId', 'needsPct', 'wantsPct', 'savingsPct', 'expectedIncome'])
+        && rule.keys().hasOnly(['presetId', 'needsPct', 'wantsPct', 'savingsPct', 'expectedIncome', 'categoryBuckets'])
+        && rule.presetId is string && rule.presetId in ['50_30_20', '60_20_20', '70_20_10', 'custom']
+        && (rule.needsPct is int || rule.needsPct is float) && rule.needsPct >= 0 && rule.needsPct <= 100
+        && (rule.wantsPct is int || rule.wantsPct is float) && rule.wantsPct >= 0 && rule.wantsPct <= 100
+        && (rule.savingsPct is int || rule.savingsPct is float) && rule.savingsPct >= 0 && rule.savingsPct <= 100
+        && (rule.expectedIncome is int || rule.expectedIncome is float) && rule.expectedIncome >= 0
+        && (!('categoryBuckets' in rule) || (rule.categoryBuckets is map && rule.categoryBuckets.keys().size() <= 100));
+    }
+
     function isValidWorkspace(data, userId) {
       return data.keys().hasAll(['ownerId', 'wallets', 'savingsList', 'expenseCategories', 'incomeCategories', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'wallets', 'savingsList', 'expenseCategories', 'incomeCategories', 'currency', 'themeMode', 'language', 'gridOrder', 'visibleGrids', 'expenseSubCategories', 'categoryStyles', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'wallets', 'savingsList', 'expenseCategories', 'incomeCategories', 'currency', 'themeMode', 'language', 'gridOrder', 'visibleGrids', 'expenseSubCategories', 'categoryStyles', 'budgetRule', 'updatedAt'])
         && data.ownerId is string
         && data.ownerId == userId
         && isValidStringList(data.wallets, 50)
@@ -82,6 +94,7 @@ service cloud.firestore {
         && (!('visibleGrids' in data) || (data.visibleGrids is map && data.visibleGrids.keys().size() <= 10))
         && (!('expenseSubCategories' in data) || (data.expenseSubCategories is map && data.expenseSubCategories.keys().size() <= 50))
         && (!('categoryStyles' in data) || (data.categoryStyles is map && data.categoryStyles.keys().size() <= 200))
+        && (!('budgetRule' in data) || isValidBudgetRule(data.budgetRule))
         && data.updatedAt == request.time;
     }
 
@@ -289,7 +302,7 @@ service cloud.firestore {
       allow update: if isValidId(userId) && isVerifiedUser() && isWorkspaceEditor(userId)
         && isValidWorkspace(incoming(), userId)
         && incoming().ownerId == existing().ownerId
-        && incoming().diff(existing()).affectedKeys().hasOnly(['wallets', 'savingsList', 'expenseCategories', 'incomeCategories', 'currency', 'themeMode', 'language', 'gridOrder', 'visibleGrids', 'expenseSubCategories', 'categoryStyles', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['wallets', 'savingsList', 'expenseCategories', 'incomeCategories', 'currency', 'themeMode', 'language', 'gridOrder', 'visibleGrids', 'expenseSubCategories', 'categoryStyles', 'budgetRule', 'updatedAt']);
       allow delete: if isValidId(userId) && isVerifiedUser() && isOwner(userId);
 
       match /members/{memberUid} {
