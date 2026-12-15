@@ -2068,32 +2068,61 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   )}
                 </div>
 
-                {/* Card Footer: 2 Clean Quick-Action Buttons (Total Assets & Total Liabilities) */}
-                <div className="grid grid-cols-2 gap-2.5">
+                {/* Card Footer: Clean 3-Column Info Strip (Wallet | Saving/Invest | Liabilities) */}
+                <div className="grid grid-cols-3 divide-x divide-white/12 overflow-hidden rounded-2xl border border-white/15 bg-white/[0.09]">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setQuickBalanceTab('wallets');
+                      onOpenDrilldown('netWorth', 'wallets', 'all');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="flex min-h-[42px] min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/10 px-3 py-2 text-[12px] font-bold text-white transition-colors hover:bg-white/18 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                    className="flex min-w-0 cursor-pointer flex-col items-start px-2.5 py-2 text-left transition-colors hover:bg-white/10 active:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 sm:px-3"
                   >
-                    <TrendingUp className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
-                    <span className="truncate">{t.modals.totalAssetsLabel}</span>
+                    <span className="w-full truncate text-[10px] font-semibold leading-tight text-emerald-100/80 sm:text-[11px]">
+                      {t.dashboard.netWorthColWallet}
+                    </span>
+                    <span className="font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums text-white sm:text-[13px]">
+                      {formatMoney(metrics.availableCashBalance, currency)}
+                    </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setQuickBalanceTab('liabilities');
+                      onOpenDrilldown('netWorth', 'savings', 'all');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="flex min-h-[42px] min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/10 px-3 py-2 text-[12px] font-bold text-white transition-colors hover:bg-white/18 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-xs"
+                    className="flex min-w-0 cursor-pointer flex-col items-start px-2.5 py-2 text-left transition-colors hover:bg-white/10 active:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 sm:px-3"
                   >
-                    <TrendingDown className="h-3.5 w-3.5 shrink-0 text-rose-200" />
-                    <span className="truncate">{t.modals.totalLiabilitiesLabel}</span>
+                    <span className="w-full truncate text-[10px] font-semibold leading-tight text-emerald-100/80 sm:text-[11px]">
+                      {t.dashboard.netWorthColSavingInvest}
+                    </span>
+                    <span className="font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums text-white sm:text-[13px]">
+                      {formatMoney(metrics.totalSavings, currency)}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenDrilldown('netWorth', 'liabilities', 'all');
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="flex min-w-0 cursor-pointer flex-col items-start px-2.5 py-2 text-left transition-colors hover:bg-white/10 active:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 sm:px-3"
+                  >
+                    <span className="w-full truncate text-[10px] font-semibold leading-tight text-rose-100/85 sm:text-[11px]">
+                      {t.dashboard.netWorthColLiabilities}
+                    </span>
+                    <span
+                      className={`font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums sm:text-[13px] ${
+                        metrics.dispBorrow > 0 ? 'text-rose-200' : 'text-white'
+                      }`}
+                    >
+                      {formatMoney(metrics.dispBorrow, currency)}
+                    </span>
                   </button>
                 </div>
               </div>

@@ -32,6 +32,14 @@ import {
   TransactionPickerDrawer,
   type TransactionPickerMode,
 } from './TransactionPickerDrawer';
+import {
+  NoteBlockEditor,
+  type NoteBlockEditorHandle,
+  NotePreviewBlocks,
+  formatNoteBlocksForShare,
+  hasVisibleNoteText,
+} from './NoteBlockEditor';
+import { ContainerBottomScrollGlow } from './BottomScrollGlow';
 
 interface MemoNotepadProps {
   memos: BazarMemo[];
@@ -221,7 +229,7 @@ function formatMemoShareText(
 
 function formatNoteShareText(title: string, content: string): string {
   const cleanTitle = title.trim();
-  const cleanContent = content.trim();
+  const cleanContent = formatNoteBlocksForShare(content);
   const parts: string[] = [];
   if (cleanTitle) parts.push(cleanTitle);
   if (cleanContent) parts.push(cleanContent);
@@ -255,13 +263,16 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'memo' | 'notepad'>('memo');
   const [tabSwipeX, setTabSwipeX] = useState(0);
   const [isSwipingTab, setIsSwipingTab] = useState(false);
+  const [isSnapAnimating, setIsSnapAnimating] = useState(false);
   const tabSwipeRef = useRef<{
     startX: number;
     startY: number;
+    lastDx: number;
     dragging: boolean;
     axis: 'x' | 'y' | null;
-  }>({ startX: 0, startY: 0, dragging: false, axis: null });
+  }>({ startX: 0, startY: 0, lastDx: 0, dragging: false, axis: null });
   const didTabSwipeRef = useRef(false);
+  const snapTimerRef = useRef<number | null>(null);
 
   // Dedicated Bazar Memo Editor state (false = Saved Memos list, true = dedicated Add/Edit page)
   const [isMemoEditorOpen, setIsMemoEditorOpen] = useState(false);
@@ -286,7 +297,8 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const pendingRowFocusRef = useRef<{ index: number; field: 'name' | 'qty' | 'price' } | null>(
     null
   );
-  const noteContentRef = useRef<HTMLTextAreaElement | null>(null);
+  const noteContentRef = useRef<NoteBlockEditorHandle | null>(null);
+  const memoItemsScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Notepad modal state
   const [isAddingNote, setIsAddingNote] = useState(false);
@@ -408,7 +420,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
         }
       }
       if ((s.isAddingNote || s.selectedNote) && !s.isReadOnly && !isSavingNoteRef.current) {
-        const hasText = Boolean(s.currentTitle.trim() || s.currentContent.trim());
+        const hasText = Boolean(s.currentTitle.trim() || hasVisibleNoteText(s.currentContent));
         const noteSnap = serializeNoteSnapshot(s.currentTitle, s.currentContent);
         if (hasText && noteSnap !== initialNoteSnapshotRef.current) {
           isSavingNoteRef.current = true;
@@ -493,6 +505,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   useEffect(() => {
     return () => {
       onNoteModalOpenChange?.(false);
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+      }
     };
   }, [onNoteModalOpenChange]);
 
@@ -698,7 +713,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const handleExplicitSaveNote = async () => {
     const s = latestRef.current;
     if (s.isReadOnly || isSavingNoteRef.current) return;
-    const hasText = Boolean(s.currentTitle.trim() || s.currentContent.trim());
+    const hasText = Boolean(s.currentTitle.trim() || hasVisibleNoteText(s.currentContent));
     if (!hasText) {
       onNotify('info', t.memo.needNoteToSave);
       return;
@@ -736,7 +751,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const handleCloseNoteModal = async () => {
     if (isSavingNoteRef.current) return;
     const s = latestRef.current;
-    const hasText = Boolean(s.currentTitle.trim() || s.currentContent.trim());
+    const hasText = Boolean(s.currentTitle.trim() || hasVisibleNoteText(s.currentContent));
     const currentSnap = serializeNoteSnapshot(s.currentTitle, s.currentContent);
 
     if (!s.isReadOnly && hasText && currentSnap !== initialNoteSnapshotRef.current) {
@@ -1131,49 +1146,81 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     tabSwipeRef.current = {
       startX: clientX,
       startY: clientY,
+      lastDx: 0,
       dragging: true,
       axis: null,
     };
-    setIsSwipingTab(true);
   };
 
   const handleTabSwipeMove = (clientX: number, clientY: number) => {
     const state = tabSwipeRef.current;
-    if (!state.dragging) return;
+    if (!state.dragging || state.axis === 'y') return;
     const dx = clientX - state.startX;
     const dy = clientY - state.startY;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
 
-    if (!state.axis && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
-      state.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (!state.axis) {
+      if (absDy > 8 && absDy >= absDx) {
+        state.axis = 'y';
+        return;
+      }
+      if (absDx > 16 && absDx > absDy * 1.5) {
+        state.axis = 'x';
+        if (snapTimerRef.current !== null) {
+          window.clearTimeout(snapTimerRef.current);
+          snapTimerRef.current = null;
+        }
+        setIsSnapAnimating(false);
+        setIsSwipingTab(true);
+      } else {
+        return;
+      }
     }
-    if (state.axis !== 'x') return;
 
-    if (Math.abs(dx) > 12) {
-      didTabSwipeRef.current = true;
-    }
+    didTabSwipeRef.current = true;
 
-    if (activeSubTab === 'memo') {
-      setTabSwipeX(dx > 0 ? Math.min(24, dx * 0.25) : Math.max(-180, dx));
-    } else {
-      setTabSwipeX(dx < 0 ? Math.max(-24, dx * 0.25) : Math.min(180, dx));
-    }
+    const clampedDx =
+      activeSubTab === 'memo'
+        ? dx > 0
+          ? Math.min(24, dx * 0.25)
+          : Math.max(-180, dx)
+        : dx < 0
+        ? Math.max(-24, dx * 0.25)
+        : Math.min(180, dx);
+    state.lastDx = clampedDx;
+    setTabSwipeX(clampedDx);
   };
 
   const handleTabSwipeEnd = () => {
     const state = tabSwipeRef.current;
     if (!state.dragging) return;
+    const wasHorizontal = state.axis === 'x';
+    const finalDx = state.lastDx;
     state.dragging = false;
-    setIsSwipingTab(false);
-
-    if (state.axis === 'x') {
-      if (activeSubTab === 'memo' && tabSwipeX < -48) {
-        setActiveSubTab('notepad');
-      } else if (activeSubTab === 'notepad' && tabSwipeX > 48) {
-        setActiveSubTab('memo');
-      }
-    }
     state.axis = null;
+    state.lastDx = 0;
+
+    if (!wasHorizontal) return;
+
+    setIsSwipingTab(false);
+    setIsSnapAnimating(true);
+
+    if (activeSubTab === 'memo' && finalDx < -48) {
+      setActiveSubTab('notepad');
+    } else if (activeSubTab === 'notepad' && finalDx > 48) {
+      setActiveSubTab('memo');
+    }
     setTabSwipeX(0);
+
+    if (snapTimerRef.current !== null) {
+      window.clearTimeout(snapTimerRef.current);
+    }
+    snapTimerRef.current = window.setTimeout(() => {
+      snapTimerRef.current = null;
+      setIsSnapAnimating(false);
+    }, 260);
+
     if (didTabSwipeRef.current) {
       window.setTimeout(() => {
         didTabSwipeRef.current = false;
@@ -1343,7 +1390,11 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
             <div className="mx-5 shrink-0 border-b border-slate-100 dark:border-slate-800" />
 
             {/* Scrollable Tight Flat Item Rows (Zero inner borders, zero column boxes) */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1.5 pb-3 sm:px-4">
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div
+                ref={memoItemsScrollRef}
+                className="min-h-0 flex-1 overflow-y-auto px-3 pt-1.5 pb-3 sm:px-4"
+              >
               <div className="space-y-0">
                 {memoRows.map((row, idx) => {
                   const hasRowContent =
@@ -1643,6 +1694,8 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                   )}
                 </div>
               )}
+              </div>
+              <ContainerBottomScrollGlow scrollRef={memoItemsScrollRef} />
             </div>
 
             {/* Compact Summary & Icon Action Buttons Footer */}
@@ -1741,26 +1794,40 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
             }}
             onMouseUp={handleTabSwipeEnd}
             onMouseLeave={handleTabSwipeEnd}
-            className={`overflow-hidden ${isSwipingTab && Math.abs(tabSwipeX) > 10 ? 'select-none' : ''}`}
+            className={`touch-pan-y overflow-x-clip ${
+              isSwipingTab && Math.abs(tabSwipeX) > 10 ? 'select-none' : ''
+            }`}
           >
             <div
-              style={{
-                transform: `translateX(calc(${
-                  activeSubTab === 'memo' ? '0%' : '-50%'
-                } + ${tabSwipeX}px))`,
-              }}
-              className={`flex w-[200%] items-start ${
-                !isSwipingTab ? 'transition-transform duration-300 ease-out' : ''
+              style={
+                isSwipingTab || isSnapAnimating
+                  ? {
+                      transform: `translate3d(calc(${
+                        activeSubTab === 'memo' ? '0%' : '-50%'
+                      } + ${tabSwipeX}px), 0, 0)`,
+                    }
+                  : undefined
+              }
+              className={`relative ${
+                isSwipingTab || isSnapAnimating ? 'w-[200%]' : 'w-full'
+              } ${
+                isSnapAnimating && !isSwipingTab
+                  ? 'transition-transform duration-250 ease-out'
+                  : ''
               }`}
             >
               {/* Pane 1: Saved Bazar Memos List */}
               <div
                 aria-hidden={activeSubTab !== 'memo'}
-                className={`w-1/2 shrink-0 ${
-                  !isSwipingTab && activeSubTab !== 'memo'
-                    ? 'pointer-events-none max-h-0 overflow-hidden'
-                    : ''
-                }`}
+                className={
+                  activeSubTab === 'memo'
+                    ? isSwipingTab || isSnapAnimating
+                      ? 'w-1/2'
+                      : 'w-full'
+                    : isSwipingTab || isSnapAnimating
+                    ? 'pointer-events-none absolute inset-y-0 left-0 w-1/2 overflow-hidden'
+                    : 'hidden'
+                }
               >
                 <div id="saved-memos-section" className="scroll-mt-20">
                   <div className="mb-4 flex items-center justify-between gap-3">
@@ -1964,11 +2031,15 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
               {/* Pane 2: Notepad */}
               <div
                 aria-hidden={activeSubTab !== 'notepad'}
-                className={`w-1/2 shrink-0 ${
-                  !isSwipingTab && activeSubTab !== 'notepad'
-                    ? 'pointer-events-none max-h-0 overflow-hidden'
-                    : ''
-                }`}
+                className={
+                  activeSubTab === 'notepad'
+                    ? isSwipingTab || isSnapAnimating
+                      ? 'ml-[50%] w-1/2'
+                      : 'w-full'
+                    : isSwipingTab || isSnapAnimating
+                    ? 'pointer-events-none absolute inset-y-0 left-1/2 w-1/2 overflow-hidden'
+                    : 'hidden'
+                }
               >
                 <div>
                   <div className="mb-4 flex items-center justify-between">
@@ -2062,9 +2133,10 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                                 </button>
                               </div>
                             </div>
-                            <p className="mt-1.5 line-clamp-4 whitespace-pre-line text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                              {note.content || t.memo.emptyNote}
-                            </p>
+                            <NotePreviewBlocks
+                              content={note.content}
+                              emptyLabel={t.memo.emptyNote}
+                            />
                           </div>
                           <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
                             <span>{note.date}</span>
@@ -2163,7 +2235,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  noteContentRef.current?.focus();
+                  noteContentRef.current?.focusStart();
                 }
               }}
               className="w-full bg-transparent px-5 pt-1.5 pb-3 text-base font-bold text-[#102A43] placeholder:font-medium placeholder:text-slate-400 focus:outline-none sm:text-lg dark:text-slate-100 dark:placeholder:text-slate-500"
@@ -2171,15 +2243,24 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
 
             <div className="mx-5 border-b border-slate-100 dark:border-slate-800" />
 
-            <textarea
+            <NoteBlockEditor
               ref={noteContentRef}
-              maxLength={20000}
-              readOnly={isReadOnly}
-              aria-label={t.memo.noteContentPlaceholder}
-              placeholder={t.memo.noteContentPlaceholder}
               value={currentContent}
-              onChange={(e) => setCurrentContent(e.target.value)}
-              className="w-full flex-1 resize-none bg-transparent px-5 pt-3.5 pb-5 text-sm leading-relaxed text-[#102A43] placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+              onChange={setCurrentContent}
+              placeholder={t.memo.noteContentPlaceholder}
+              readOnly={isReadOnly}
+              maxLength={20000}
+              labels={{
+                bullet: t.memo.noteBulletList,
+                numbered: t.memo.noteNumberedList,
+                checkbox: t.memo.noteChecklist,
+                listOptions: t.memo.noteListOptions,
+                selectAll: t.memo.noteSelectAll,
+                linesSelected: t.memo.noteLinesSelected,
+                undo: t.memo.noteUndo,
+                redo: t.memo.noteRedo,
+                toggleCheckAria: t.memo.toggleCheckAria,
+              }}
             />
           </div>
         </div>

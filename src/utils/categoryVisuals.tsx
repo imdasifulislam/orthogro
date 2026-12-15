@@ -241,14 +241,20 @@ export const DEFAULT_CATEGORY_STYLES: Record<string, CategoryStyle> = {
   'sav:Savings': { icon: 'piggy-bank', color: '#0D9488' },
   'sav:Investment': { icon: 'trending-up', color: '#059669' },
 
-  // Expense Categories
+  // Expense Categories — Needs
   'exp:Family Maintenance': { icon: 'home', color: '#EA580C' },
-  'exp:Relative': { icon: 'users', color: '#7C3AED' },
   'exp:Personal': { icon: 'user', color: '#0284C7' },
+  'exp:Transport': { icon: 'car', color: '#2563EB' },
+  'exp:Relative': { icon: 'users', color: '#7C3AED' },
   'exp:Sadakah': { icon: 'hand-heart', color: '#16845B' },
+  // Expense Categories — Wants
+  'exp:Shopping': { icon: 'shopping-bag', color: '#DB2777' },
+  'exp:Friends': { icon: 'coffee', color: '#D97706' },
   'exp:Entertainment': { icon: 'film', color: '#E11D48' },
+  'exp:Hobbies': { icon: 'gamepad-2', color: '#9333EA' },
+  'exp:Gadget': { icon: 'smartphone', color: '#0891B2' },
+  // Catch-all & legacy fallback
   'exp:Others': { icon: 'tag', color: '#475569' },
-  // Legacy expense fallback
   'exp:Career': { icon: 'briefcase', color: '#4F46E5' },
 
   // Expense Sub-categories — Family Maintenance

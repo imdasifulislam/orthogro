@@ -164,6 +164,18 @@ export interface RecurringBill {
   updatedAt?: unknown;
 }
 
+export type BudgetRuleBucket = 'needs' | 'wants';
+export type BudgetRulePresetId = '50_30_20' | '60_20_20' | '70_20_10' | 'custom';
+
+export interface BudgetRuleConfig {
+  presetId: BudgetRulePresetId;
+  needsPct: number;
+  wantsPct: number;
+  savingsPct: number;
+  expectedIncome: number;
+  categoryBuckets?: Record<string, BudgetRuleBucket>;
+}
+
 export interface WorkspaceSettings {
   wallets: string[];
   savingsList: string[];
@@ -171,6 +183,7 @@ export interface WorkspaceSettings {
   incomeCategories: string[];
   expenseSubCategories?: Record<string, string[]>;
   categoryStyles?: Record<string, CategoryStyle>;
+  budgetRule?: BudgetRuleConfig;
   currency: CurrencySymbol;
   themeMode: ThemeMode;
   language?: AppLanguage;

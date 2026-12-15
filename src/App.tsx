@@ -54,6 +54,10 @@ import {
   ToastContainer,
   TransferDeleteModal,
 } from './components/Modals';
+import {
+  getRuleEnforcementIncomeBasis,
+  normalizeBudgetRule,
+} from './components/BudgetRuleTab';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import type { VideoTutorialMode } from './components/VideoTutorialModal';
@@ -93,6 +97,7 @@ const NotificationsModal = lazy(() =>
   import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal }))
 );
 import { SettingsView as SettingsPanel } from './components/SettingsView';
+import { WindowBottomScrollGlow } from './components/BottomScrollGlow';
 const ShareAppModal = lazy(() =>
   import('./components/ShareAppModal').then((m) => ({ default: m.ShareAppModal }))
 );
@@ -198,13 +203,72 @@ const DEFAULT_SAVINGS = [
 ];
 
 const DEFAULT_EXPENSE_CATS = [
+  // Needs
   'Family Maintenance',
-  'Relative',
   'Personal',
+  'Transport',
+  'Relative',
   'Sadakah',
+  // Wants
+  'Shopping',
+  'Friends',
   'Entertainment',
+  'Hobbies',
+  'Gadget',
+  // Catch-all
   'Others',
 ];
+
+const NEW_DEFAULT_EXPENSE_CATS = ['Transport', 'Friends', 'Shopping', 'Hobbies', 'Gadget'];
+
+function mergeOrganizedDefaultExpenseCats(existing: string[]): {
+  list: string[];
+  changed: boolean;
+} {
+  const existingLower = new Map<string, string>();
+  existing.forEach((cat) => {
+    const clean = cat.trim();
+    if (clean && !existingLower.has(clean.toLowerCase())) {
+      existingLower.set(clean.toLowerCase(), clean);
+    }
+  });
+
+  NEW_DEFAULT_EXPENSE_CATS.forEach((cat) => {
+    const key = cat.toLowerCase();
+    if (!existingLower.has(key)) {
+      existingLower.set(key, cat);
+    }
+  });
+
+  const orderedDefaults = DEFAULT_EXPENSE_CATS.filter((c) => c !== 'Others');
+  const defaultLowerSet = new Set(DEFAULT_EXPENSE_CATS.map((c) => c.toLowerCase()));
+  const result: string[] = [];
+
+  orderedDefaults.forEach((defCat) => {
+    const found = existingLower.get(defCat.toLowerCase());
+    if (found) result.push(found);
+  });
+
+  existing.forEach((cat) => {
+    const clean = cat.trim();
+    if (!clean) return;
+    if (!defaultLowerSet.has(clean.toLowerCase()) && !result.includes(clean)) {
+      result.push(clean);
+    }
+  });
+
+  const othersEntry = existingLower.get('others');
+  if (othersEntry) {
+    result.push(othersEntry);
+  }
+
+  const finalList = result.slice(0, 50);
+  const changed =
+    finalList.length !== existing.length ||
+    finalList.some((item, idx) => item !== existing[idx]);
+
+  return { list: finalList.length > 0 ? finalList : DEFAULT_EXPENSE_CATS, changed };
+}
 
 const DEFAULT_INCOME_CATS = [
   'Salary',
@@ -969,6 +1033,7 @@ function OrthoGroApp() {
     });
     const rawVis = stored.visibleGrids as Partial<Record<GridKey | 'categoryReport', boolean>> | undefined;
     let nextVisible = normalizeVisibleGrids(rawVis);
+    let nextExpenseCats = normalizeExpenseCats(stored.expenseCategories);
     try {
       const guestPieMigKey = 'orthogro_unified_pie_grid_v2_guest';
       if (!localStorage.getItem(guestPieMigKey)) {
@@ -990,6 +1055,14 @@ function OrthoGroApp() {
           };
         }
       }
+      const guestExpCatsMigKey = 'orthogro_default_exp_cats_v4_guest';
+      if (!localStorage.getItem(guestExpCatsMigKey)) {
+        localStorage.setItem(guestExpCatsMigKey, '1');
+        const mergedCats = mergeOrganizedDefaultExpenseCats(nextExpenseCats);
+        if (mergedCats.changed) {
+          nextExpenseCats = mergedCats.list;
+        }
+      }
     } catch {
       // ignore storage errors
     }
@@ -997,10 +1070,11 @@ function OrthoGroApp() {
       ...stored,
       wallets: normalizeWallets(stored.wallets),
       savingsList: normalizeSavingsList(stored.savingsList),
-      expenseCategories: normalizeExpenseCats(stored.expenseCategories),
+      expenseCategories: nextExpenseCats,
       incomeCategories: normalizeIncomeCats(stored.incomeCategories),
       expenseSubCategories: normalizeExpenseSubCategories(stored.expenseSubCategories),
       categoryStyles: normalizeCategoryStyles(stored.categoryStyles),
+      budgetRule: stored.budgetRule ? normalizeBudgetRule(stored.budgetRule) : undefined,
       language: stored.language === 'bn' || stored.language === 'en' ? stored.language : readStoredLanguage(),
       gridOrder: normalizeGridOrder(stored.gridOrder),
       visibleGrids: nextVisible,
@@ -1076,6 +1150,7 @@ function OrthoGroApp() {
   } | null>(null);
   const [showBudgetGoalsModal, setShowBudgetGoalsModal] = useState(false);
   const [editingBudgetGoal, setEditingBudgetGoal] = useState<BudgetGoal | null>(null);
+  const [budgetGoalPrefillCategory, setBudgetGoalPrefillCategory] = useState<string | null>(null);
   const [budgetGoalPrefillLimit, setBudgetGoalPrefillLimit] = useState<number | null>(null);
   const [showSavingGoalsModal, setShowSavingGoalsModal] = useState(false);
   const [editingSavingGoal, setEditingSavingGoal] = useState<SavingGoal | null>(null);
@@ -2005,9 +2080,12 @@ function OrthoGroApp() {
           const hadLegacyCategoryReport =
             (Array.isArray(data.gridOrder) && data.gridOrder.includes('categoryReport')) ||
             Boolean(rawVisible && 'categoryReport' in rawVisible);
+          let nextExpenseCats = normalizeExpenseCats(data.expenseCategories);
           const pieMigKey = `orthogro_unified_pie_grid_v2_${uid}`;
           const budgetMigKey = `orthogro_budget_goals_on_v3_${uid}`;
+          const expCatsMigKey = `orthogro_default_exp_cats_v4_${uid}`;
           let needsMigration = hadLegacyCategoryReport;
+          let expCatsMigrated = false;
           try {
             if (!localStorage.getItem(pieMigKey)) {
               localStorage.setItem(pieMigKey, '1');
@@ -2029,16 +2107,26 @@ function OrthoGroApp() {
                 needsMigration = true;
               }
             }
+            if (!localStorage.getItem(expCatsMigKey)) {
+              localStorage.setItem(expCatsMigKey, '1');
+              const mergedCats = mergeOrganizedDefaultExpenseCats(nextExpenseCats);
+              if (mergedCats.changed) {
+                nextExpenseCats = mergedCats.list;
+                expCatsMigrated = true;
+                needsMigration = true;
+              }
+            }
           } catch {
             // ignore storage errors
           }
           setWorkspace({
             wallets: normalizeWallets(data.wallets),
             savingsList: normalizeSavingsList(data.savingsList),
-            expenseCategories: normalizeExpenseCats(data.expenseCategories),
+            expenseCategories: nextExpenseCats,
             incomeCategories: normalizeIncomeCats(data.incomeCategories),
             expenseSubCategories: normalizeExpenseSubCategories(data.expenseSubCategories),
             categoryStyles: normalizeCategoryStyles(data.categoryStyles),
+            budgetRule: data.budgetRule ? normalizeBudgetRule(data.budgetRule) : undefined,
             currency: (data.currency as CurrencySymbol) || '৳',
             themeMode: (data.themeMode as ThemeMode) || 'system',
             language:
@@ -2052,6 +2140,7 @@ function OrthoGroApp() {
             void updateDoc(doc(db, 'users', uid), {
               gridOrder: nextGridOrder,
               visibleGrids: nextVisible,
+              ...(expCatsMigrated ? { expenseCategories: nextExpenseCats } : {}),
               updatedAt: serverTimestamp(),
             }).catch(() => {});
           }
@@ -2825,6 +2914,11 @@ function OrthoGroApp() {
     });
     return map;
   }, [transactions]);
+
+  const ruleIncomeBasis = useMemo(
+    () => getRuleEnforcementIncomeBasis(normalizeBudgetRule(workspace.budgetRule), transactions),
+    [workspace.budgetRule, transactions]
+  );
 
   const assistantNetWorth = useMemo(() => {
     let total = 0;
@@ -7542,6 +7636,21 @@ function OrthoGroApp() {
         </main>
       </div>
 
+      <WindowBottomScrollGlow
+        enabled={
+          (activeTab === 'home' || activeTab === 'memo') &&
+          !isNoteModalOpen &&
+          !drilldownType &&
+          !historyModalItem &&
+          !showTxTypeDrawer &&
+          !showTxFormDrawer &&
+          !goalsOverviewTab &&
+          !showBudgetGoalsModal &&
+          !showSavingGoalsModal &&
+          !showRecurringBillsModal
+        }
+      />
+
       {/* Mobile Bottom Navigation Bar */}
       <nav className="fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 items-center border-t border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
         {navItems.map((item) => {
@@ -7673,9 +7782,39 @@ function OrthoGroApp() {
         monthlySpentByCategory={monthlySpentByCategory}
         transactions={transactions}
         savingsList={workspace.savingsList}
+        expenseCategories={workspace.expenseCategories}
+        budgetRule={workspace.budgetRule}
         categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
         currency={workspace.currency}
         isReadOnly={isReadOnlyPartner}
+        onUpdateBudgetRule={(nextRule) => {
+          if (isReadOnlyPartner) {
+            notify('info', t.sharing.readOnlyToast);
+            return;
+          }
+          void updateWorkspace({ budgetRule: nextRule });
+        }}
+        onSetBudgetForCategory={(category, existingGoal) => {
+          if (isReadOnlyPartner) {
+            notify('info', t.sharing.readOnlyToast);
+            return;
+          }
+          setEditingBudgetGoal(existingGoal || null);
+          setBudgetGoalPrefillCategory(existingGoal ? null : category);
+          setBudgetGoalPrefillLimit(null);
+          setShowBudgetGoalsModal(true);
+        }}
+        onSetSavingGoalForAccount={(goal, account) => {
+          if (isReadOnlyPartner) {
+            notify('info', t.sharing.readOnlyToast);
+            return;
+          }
+          setEditingSavingGoal(goal || null);
+          setSavingGoalPrefill(
+            goal ? null : account ? { account, title: account } : null
+          );
+          setShowSavingGoalsModal(true);
+        }}
         onInspectBudgetGoal={(goal) => {
           setDrilldownType('expense_category');
           setDrilldownKey(goal.category);
@@ -7684,6 +7823,20 @@ function OrthoGroApp() {
             monthOffset: 0,
             budgetGoalId: goal.id,
             goalTargetAmount: goal.monthlyLimit,
+          });
+        }}
+        onInspectExpenseCategory={(category, budgetGoal) => {
+          setDrilldownType('expense_category');
+          setDrilldownKey(category);
+          setDrilldownFilter('monthly');
+          setDrilldownPeriodContext({
+            monthOffset: 0,
+            ...(budgetGoal
+              ? {
+                  budgetGoalId: budgetGoal.id,
+                  goalTargetAmount: budgetGoal.monthlyLimit,
+                }
+              : {}),
           });
         }}
         onInspectSavingGoal={(goal, progress) => {
@@ -7698,6 +7851,14 @@ function OrthoGroApp() {
             savingGoalId: goal.id,
             savingGoalAccount: goal.account || undefined,
             goalTargetAmount: goal.targetAmount,
+          });
+        }}
+        onInspectSavingsAccount={(accountName) => {
+          setDrilldownType('savings');
+          setDrilldownKey(accountName);
+          setDrilldownFilter('monthly');
+          setDrilldownPeriodContext({
+            monthOffset: 0,
           });
         }}
         onEditBudgetGoal={(goal) => {
@@ -7857,6 +8018,7 @@ function OrthoGroApp() {
           }
           setDrilldownType(null);
           setDrilldownPeriodContext(null);
+          setGoalsOverviewTab(null);
           handleEditTx(tx);
         }}
         onDeleteTransaction={(id) => {
@@ -7869,6 +8031,7 @@ function OrthoGroApp() {
           }
           setDrilldownType(null);
           setDrilldownPeriodContext(null);
+          setGoalsOverviewTab(null);
           setPendingRecurringBillId(null);
           const defaultCategory =
             category ||
@@ -8096,18 +8259,26 @@ function OrthoGroApp() {
       <BudgetGoalsModal
         open={showBudgetGoalsModal}
         initialGoal={editingBudgetGoal}
+        prefillCategory={budgetGoalPrefillCategory}
         prefillLimit={budgetGoalPrefillLimit}
         budgetGoals={budgetGoals}
         expenseCategories={workspace.expenseCategories}
         categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
         monthlySpentByCategory={monthlySpentByCategory}
         currency={workspace.currency}
+        budgetRule={workspace.budgetRule}
+        ruleIncomeBasis={ruleIncomeBasis}
+        onSwitchRuleToCustom={() => {
+          const cur = normalizeBudgetRule(workspace.budgetRule);
+          void updateWorkspace({ budgetRule: { ...cur, presetId: 'custom' } });
+        }}
         onAddListItem={handleAddListItem}
         onSaveGoal={handleSaveBudgetGoal}
         onDeleteGoal={handleDeleteBudgetGoal}
         onClose={() => {
           setShowBudgetGoalsModal(false);
           setEditingBudgetGoal(null);
+          setBudgetGoalPrefillCategory(null);
           setBudgetGoalPrefillLimit(null);
         }}
       />
@@ -8121,6 +8292,12 @@ function OrthoGroApp() {
         categoryStyles={normalizeCategoryStyles(workspace.categoryStyles)}
         transactions={transactions}
         currency={workspace.currency}
+        budgetRule={workspace.budgetRule}
+        ruleIncomeBasis={ruleIncomeBasis}
+        onSwitchRuleToCustom={() => {
+          const cur = normalizeBudgetRule(workspace.budgetRule);
+          void updateWorkspace({ budgetRule: { ...cur, presetId: 'custom' } });
+        }}
         onAddListItem={handleAddListItem}
         onSaveGoal={handleSaveSavingGoal}
         onDeleteGoal={handleDeleteSavingGoal}

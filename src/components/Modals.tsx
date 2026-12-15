@@ -18,6 +18,7 @@ import {
   Plus,
   Repeat,
   Search,
+  SlidersHorizontal,
   Target,
   Trash2,
   Wallet,
@@ -26,6 +27,8 @@ import {
 import { useTranslation } from '../i18n';
 import type {
   BudgetGoal,
+  BudgetRuleConfig,
+  BudgetRulePresetId,
   CategoryKind,
   CategoryStyle,
   ConfirmDialogState,
@@ -50,6 +53,7 @@ import {
   getCategoryStyle,
   getSubCategoryTargetName,
 } from '../utils/categoryVisuals';
+import { ContainerBottomScrollGlow } from './BottomScrollGlow';
 import {
   computeAllSavingGoalProgress,
   computeSavingGoalProgress,
@@ -73,6 +77,13 @@ import {
 import { NetWorthOverviewPanel } from './NetWorthOverviewPanel';
 import { NetWorthChartsPanel } from './NetWorthChartsPanel';
 import { RecurringBillsPanel, type RecurringBillSavePayload } from './RecurringBillsPanel';
+import {
+  BUDGET_RULE_PRESETS,
+  BudgetRuleTab,
+  getCategoryRuleBucket,
+  isStructuredRuleActive,
+  normalizeBudgetRule,
+} from './BudgetRuleTab';
 import { type AddableItemKind, TransactionPickerDrawer } from './TransactionPickerDrawer';
 import { getTransactionHierarchy } from '../utils/transactionDisplay';
 
@@ -751,6 +762,7 @@ export const DrilldownModal: React.FC<{
     moved: false,
   });
   const wasSubStripDraggingRef = useRef(false);
+  const txListScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setSelectedSubCategory(null);
@@ -1398,6 +1410,13 @@ export const DrilldownModal: React.FC<{
             savingsList={savingsList}
             walletBalances={walletBalances}
             currency={currency}
+            focusSection={
+              drilldownKey === 'wallets' ||
+              drilldownKey === 'savings' ||
+              drilldownKey === 'liabilities'
+                ? drilldownKey
+                : null
+            }
             onSelectDrilldown={onSelectDrilldown}
             onInspectDebt={onInspectDebt}
             onClose={onClose}
@@ -1520,21 +1539,23 @@ export const DrilldownModal: React.FC<{
                 </div>
               )}
 
-            <div
-              onTouchStart={(e) => {
-                if (canStepCategoryPeriod) {
-                  handleCatSwipeStart(e.touches[0].clientX, e.touches[0].clientY);
-                }
-              }}
-              onTouchMove={(e) => {
-                if (canStepCategoryPeriod) {
-                  handleCatSwipeMove(e.touches[0].clientX, e.touches[0].clientY);
-                }
-              }}
-              onTouchEnd={handleCatSwipeEnd}
-              onTouchCancel={handleCatSwipeEnd}
-              className="no-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
-            >
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div
+                ref={txListScrollRef}
+                onTouchStart={(e) => {
+                  if (canStepCategoryPeriod) {
+                    handleCatSwipeStart(e.touches[0].clientX, e.touches[0].clientY);
+                  }
+                }}
+                onTouchMove={(e) => {
+                  if (canStepCategoryPeriod) {
+                    handleCatSwipeMove(e.touches[0].clientX, e.touches[0].clientY);
+                  }
+                }}
+                onTouchEnd={handleCatSwipeEnd}
+                onTouchCancel={handleCatSwipeEnd}
+                className="no-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+              >
               <div
                 style={
                   canStepCategoryPeriod
@@ -1705,6 +1726,8 @@ export const DrilldownModal: React.FC<{
                   ))
                 )}
               </div>
+              </div>
+              <ContainerBottomScrollGlow scrollRef={txListScrollRef} className="rounded-b-xl" />
             </div>
 
             {canStepCategoryPeriod && (
@@ -1899,6 +1922,7 @@ export const DebtHistoryModal: React.FC<{
 }) => {
   const { lang, t } = useTranslation();
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setSelectedEventId(null);
@@ -2000,7 +2024,11 @@ export const DebtHistoryModal: React.FC<{
           {t.modals.debtHistoryTitle}
         </h4>
 
-        <div className="no-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={historyScrollRef}
+            className="no-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto"
+          >
           {ledger.timeline.map((evt) => {
             const isPayment = evt.kind === 'payment';
             const displayDate = evt.rawDate
@@ -2131,6 +2159,8 @@ export const DebtHistoryModal: React.FC<{
               </div>
             );
           })}
+          </div>
+          <ContainerBottomScrollGlow scrollRef={historyScrollRef} className="rounded-b-xl" />
         </div>
 
         {!ledger.isFullyResolved && !isReadOnly && (
@@ -3417,16 +3447,110 @@ export const CustomizeGridsModal: React.FC<{
   );
 };
 
+/* --- Rule Break Confirmation Popup (Shared by Budget & Saving Goal Modals) --- */
+const RuleBreakConfirmPopup: React.FC<{
+  ruleLabel: string;
+  bucketLabel: string;
+  enteredAmount: number;
+  maxAllowed: number;
+  currency: CurrencySymbol;
+  onUseMax: () => void;
+  onSwitchToCustomAndSave: () => void;
+  onCancel: () => void;
+}> = ({
+  ruleLabel,
+  bucketLabel,
+  enteredAmount,
+  maxAllowed,
+  currency,
+  onUseMax,
+  onSwitchToCustomAndSave,
+  onCancel,
+}) => {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+      onClick={onCancel}
+    >
+      <div
+        className="w-full max-w-sm rounded-2xl border border-amber-200/80 bg-white p-5 shadow-2xl dark:border-amber-800/60 dark:bg-slate-900"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-3 flex items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-400">
+            <AlertCircle className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h4 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+              {t.dashboard.budgetRuleCapExceededTitle}
+            </h4>
+            <p className="mt-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+              {ruleLabel} · {bucketLabel}
+            </p>
+          </div>
+        </div>
+
+        <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          {maxAllowed > 0 ? (
+            <>
+              {t.dashboard.budgetRuleCapExceededDesc}{' '}
+              <span className="font-mono-num font-extrabold text-slate-900 dark:text-slate-100">
+                {formatMoney(maxAllowed, currency)}
+              </span>{' '}
+              ({formatMoney(enteredAmount, currency)}).
+            </>
+          ) : (
+            t.dashboard.budgetRuleCapZeroDesc
+          )}
+        </p>
+
+        <div className="mt-4 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={onSwitchToCustomAndSave}
+            className="min-h-[40px] w-full cursor-pointer rounded-xl bg-[#15803d] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#14532d] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          >
+            {t.dashboard.budgetRuleSwitchCustomBtn}
+          </button>
+
+          {maxAllowed > 0 && (
+            <button
+              type="button"
+              onClick={onUseMax}
+              className="font-mono-num min-h-[38px] w-full cursor-pointer rounded-xl border border-emerald-200 bg-[#F4FAF6] px-3 py-2 text-xs font-bold text-[#14532d] transition-colors hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950"
+            >
+              {t.dashboard.budgetRuleUseMaxBtn} ({formatMoney(maxAllowed, currency)})
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onCancel}
+            className="min-h-[36px] w-full cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            {t.common.cancel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 /* --- Monthly Budget Goals Modal --- */
 export const BudgetGoalsModal: React.FC<{
   open: boolean;
   initialGoal: BudgetGoal | null;
+  prefillCategory?: string | null;
   prefillLimit?: number | null;
   budgetGoals: BudgetGoal[];
   expenseCategories: string[];
   categoryStyles?: Record<string, CategoryStyle>;
   monthlySpentByCategory: Record<string, number>;
   currency: CurrencySymbol;
+  budgetRule?: BudgetRuleConfig;
+  ruleIncomeBasis?: number;
+  onSwitchRuleToCustom?: () => void;
   onAddListItem?: (
     type: 'wallet' | 'savings' | 'exp_cat' | 'inc_cat',
     name: string,
@@ -3438,12 +3562,16 @@ export const BudgetGoalsModal: React.FC<{
 }> = ({
   open,
   initialGoal,
+  prefillCategory = null,
   prefillLimit = null,
   budgetGoals,
   expenseCategories,
   categoryStyles,
   monthlySpentByCategory,
   currency,
+  budgetRule,
+  ruleIncomeBasis = 0,
+  onSwitchRuleToCustom,
   onAddListItem,
   onSaveGoal,
   onDeleteGoal,
@@ -3456,12 +3584,20 @@ export const BudgetGoalsModal: React.FC<{
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
+  const [ruleBreakPrompt, setRuleBreakPrompt] = useState<{
+    amount: number;
+    maxAllowed: number;
+    bucketLabel: string;
+    ruleLabel: string;
+    targetEditId?: string;
+  } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) {
       setCategoryPickerOpen(false);
       setSelectedGoalId(null);
+      setRuleBreakPrompt(null);
       return;
     }
     if (initialGoal) {
@@ -3472,7 +3608,11 @@ export const BudgetGoalsModal: React.FC<{
       const firstUnbudgeted = expenseCategories.find(
         (cat) => !budgetGoals.some((g) => g.category === cat)
       );
-      const defaultCat = firstUnbudgeted || expenseCategories[0] || '';
+      const defaultCat =
+        (prefillCategory && prefillCategory.trim()) ||
+        firstUnbudgeted ||
+        expenseCategories[0] ||
+        '';
       const existing = budgetGoals.find((g) => g.category === defaultCat);
       setSelectedCategory(defaultCat);
       setLimitInput(
@@ -3484,7 +3624,7 @@ export const BudgetGoalsModal: React.FC<{
       );
       setEditingGoalId(existing ? existing.id : null);
     }
-  }, [open, initialGoal, prefillLimit, expenseCategories, budgetGoals]);
+  }, [open, initialGoal, prefillCategory, prefillLimit, expenseCategories, budgetGoals]);
 
   if (!open) return null;
 
@@ -3508,20 +3648,39 @@ export const BudgetGoalsModal: React.FC<{
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedCategory || isSaving) return;
-    const parsedLimit = parseFloat(limitInput);
-    if (!Number.isFinite(parsedLimit) || parsedLimit <= 0) {
-      return;
-    }
+  const normalizedRule = normalizeBudgetRule(budgetRule);
+  const ruleLockActive = isStructuredRuleActive(normalizedRule) && ruleIncomeBasis > 0;
+  const matchedByCategory = budgetGoals.find((g) => g.category === selectedCategory);
+  const currentTargetEditId = editingGoalId || matchedByCategory?.id;
 
-    const matchedByCategory = budgetGoals.find((g) => g.category === selectedCategory);
-    const targetEditId = editingGoalId || matchedByCategory?.id;
+  const selectedBucket = selectedCategory
+    ? getCategoryRuleBucket(selectedCategory, normalizedRule)
+    : 'needs';
+  const selectedBucketPct =
+    selectedBucket === 'wants' ? normalizedRule.wantsPct : normalizedRule.needsPct;
+  const selectedBucketLabel =
+    selectedBucket === 'wants'
+      ? `${t.dashboard.budgetRuleWants} (${selectedBucketPct}%)`
+      : `${t.dashboard.budgetRuleNeeds} (${selectedBucketPct}%)`;
+  const ruleLabelText = `${normalizedRule.needsPct}/${normalizedRule.wantsPct}/${normalizedRule.savingsPct}`;
+  const bucketMaxTotal = ruleLockActive
+    ? Math.round(((ruleIncomeBasis * selectedBucketPct) / 100) * 100) / 100
+    : Infinity;
+  const otherAllocatedInBucket = ruleLockActive
+    ? budgetGoals.reduce((sum, g) => {
+        if (g.id === currentTargetEditId || g.category === selectedCategory) return sum;
+        if (getCategoryRuleBucket(g.category, normalizedRule) !== selectedBucket) return sum;
+        return sum + g.monthlyLimit;
+      }, 0)
+    : 0;
+  const remainingRuleAllowance = ruleLockActive
+    ? Math.max(0, Math.round((bucketMaxTotal - otherAllocatedInBucket) * 100) / 100)
+    : Infinity;
 
+  const executeSaveBudgetGoal = async (limitVal: number, targetEditId?: string) => {
     setIsSaving(true);
     try {
-      const saved = await onSaveGoal(selectedCategory, parsedLimit, targetEditId);
+      const saved = await onSaveGoal(selectedCategory, limitVal, targetEditId);
       if (saved) {
         setLimitInput('');
         setEditingGoalId(null);
@@ -3536,6 +3695,28 @@ export const BudgetGoalsModal: React.FC<{
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCategory || isSaving) return;
+    const parsedLimit = parseFloat(limitInput);
+    if (!Number.isFinite(parsedLimit) || parsedLimit <= 0) {
+      return;
+    }
+
+    if (ruleLockActive && parsedLimit > remainingRuleAllowance + 0.005) {
+      setRuleBreakPrompt({
+        amount: parsedLimit,
+        maxAllowed: remainingRuleAllowance,
+        bucketLabel: selectedBucketLabel,
+        ruleLabel: ruleLabelText,
+        targetEditId: currentTargetEditId,
+      });
+      return;
+    }
+
+    await executeSaveBudgetGoal(parsedLimit, currentTargetEditId);
   };
 
   const currentMonthSpent = selectedCategory ? monthlySpentByCategory[selectedCategory] || 0 : 0;
@@ -3619,6 +3800,16 @@ export const BudgetGoalsModal: React.FC<{
               onChange={(e) => setLimitInput(e.target.value)}
               className="font-mono-num no-spinner w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
+            {ruleLockActive && (
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+                <span className="truncate font-semibold text-slate-500 dark:text-slate-400">
+                  {ruleLabelText} · {selectedBucketLabel}
+                </span>
+                <span className="font-mono-num shrink-0 font-bold tabular-nums text-[#15803d] dark:text-emerald-400">
+                  {t.dashboard.budgetRuleRemainingAllowance}: {formatMoney(remainingRuleAllowance, currency)}
+                </span>
+              </div>
+            )}
           </div>
 
           <button
@@ -3777,6 +3968,27 @@ export const BudgetGoalsModal: React.FC<{
           onClose={() => setCategoryPickerOpen(false)}
         />
       )}
+
+      {ruleBreakPrompt && (
+        <RuleBreakConfirmPopup
+          ruleLabel={ruleBreakPrompt.ruleLabel}
+          bucketLabel={ruleBreakPrompt.bucketLabel}
+          enteredAmount={ruleBreakPrompt.amount}
+          maxAllowed={ruleBreakPrompt.maxAllowed}
+          currency={currency}
+          onUseMax={() => {
+            setLimitInput(String(ruleBreakPrompt.maxAllowed));
+            setRuleBreakPrompt(null);
+          }}
+          onSwitchToCustomAndSave={() => {
+            const pending = ruleBreakPrompt;
+            setRuleBreakPrompt(null);
+            onSwitchRuleToCustom?.();
+            void executeSaveBudgetGoal(pending.amount, pending.targetEditId);
+          }}
+          onCancel={() => setRuleBreakPrompt(null)}
+        />
+      )}
     </div>
   );
 };
@@ -3791,6 +4003,9 @@ export const SavingGoalsModal: React.FC<{
   categoryStyles?: Record<string, CategoryStyle>;
   transactions: Transaction[];
   currency: CurrencySymbol;
+  budgetRule?: BudgetRuleConfig;
+  ruleIncomeBasis?: number;
+  onSwitchRuleToCustom?: () => void;
   onAddListItem?: (
     type: 'wallet' | 'savings' | 'exp_cat' | 'inc_cat',
     name: string,
@@ -3818,6 +4033,9 @@ export const SavingGoalsModal: React.FC<{
   categoryStyles,
   transactions,
   currency,
+  budgetRule,
+  ruleIncomeBasis = 0,
+  onSwitchRuleToCustom,
   onAddListItem,
   onSaveGoal,
   onDeleteGoal,
@@ -3834,6 +4052,12 @@ export const SavingGoalsModal: React.FC<{
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
+  const [ruleBreakPrompt, setRuleBreakPrompt] = useState<{
+    amount: number;
+    maxAllowed: number;
+    bucketLabel: string;
+    ruleLabel: string;
+  } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const getDefaultEndDate = () => {
@@ -3863,6 +4087,7 @@ export const SavingGoalsModal: React.FC<{
     if (!open) {
       setAccountPickerOpen(false);
       setSelectedGoalId(null);
+      setRuleBreakPrompt(null);
       return;
     }
     if (initialGoal) {
@@ -3943,17 +4168,28 @@ export const SavingGoalsModal: React.FC<{
     setEditingGoalId(null);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSaving) return;
-    const cleanTitle = titleInput.trim();
-    if (!cleanTitle || !Number.isFinite(parsedTarget) || parsedTarget <= 0) {
-      return;
-    }
-    if (periodType === 'period' && (!startDate || !endDate || endDate < startDate)) {
-      return;
-    }
+  const normalizedRule = normalizeBudgetRule(budgetRule);
+  const ruleLockActive = isStructuredRuleActive(normalizedRule) && ruleIncomeBasis > 0;
+  const ruleLabelText = `${normalizedRule.needsPct}/${normalizedRule.wantsPct}/${normalizedRule.savingsPct}`;
+  const savingsBucketLabel = `${t.dashboard.budgetRuleSavings} (${normalizedRule.savingsPct}%)`;
+  const savingsMaxTotal = ruleLockActive
+    ? Math.round(((ruleIncomeBasis * normalizedRule.savingsPct) / 100) * 100) / 100
+    : Infinity;
+  const otherSavingsAllocated = ruleLockActive
+    ? savingGoals.reduce((sum, g) => {
+        if (g.id === editingGoalId) return sum;
+        return sum + g.targetAmount;
+      }, 0)
+    : 0;
+  const remainingSavingsAllowance = ruleLockActive
+    ? Math.max(0, Math.round((savingsMaxTotal - otherSavingsAllocated) * 100) / 100)
+    : Infinity;
 
+  const executeSaveSavingGoal = async (targetAmountVal: number) => {
+    const cleanTitle = titleInput.trim();
+    if (!cleanTitle || !Number.isFinite(targetAmountVal) || targetAmountVal <= 0) {
+      return;
+    }
     setIsSaving(true);
     try {
       const saved = await onSaveGoal(
@@ -3961,7 +4197,7 @@ export const SavingGoalsModal: React.FC<{
           title: cleanTitle,
           account: selectedAccount || undefined,
           periodType,
-          targetAmount: parsedTarget,
+          targetAmount: targetAmountVal,
           startDate: periodType === 'period' ? startDate : undefined,
           endDate: periodType === 'period' ? endDate : undefined,
         },
@@ -3973,6 +4209,30 @@ export const SavingGoalsModal: React.FC<{
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSaving) return;
+    const cleanTitle = titleInput.trim();
+    if (!cleanTitle || !Number.isFinite(parsedTarget) || parsedTarget <= 0) {
+      return;
+    }
+    if (periodType === 'period' && (!startDate || !endDate || endDate < startDate)) {
+      return;
+    }
+
+    if (ruleLockActive && parsedTarget > remainingSavingsAllowance + 0.005) {
+      setRuleBreakPrompt({
+        amount: parsedTarget,
+        maxAllowed: remainingSavingsAllowance,
+        bucketLabel: savingsBucketLabel,
+        ruleLabel: ruleLabelText,
+      });
+      return;
+    }
+
+    await executeSaveSavingGoal(parsedTarget);
   };
 
   const hasValidPeriodDates =
@@ -4133,6 +4393,16 @@ export const SavingGoalsModal: React.FC<{
               onChange={(e) => setTargetInput(e.target.value)}
               className="font-mono-num no-spinner w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-[#102A43] focus:border-sky-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
+            {ruleLockActive && (
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+                <span className="truncate font-semibold text-slate-500 dark:text-slate-400">
+                  {ruleLabelText} · {savingsBucketLabel}
+                </span>
+                <span className="font-mono-num shrink-0 font-bold tabular-nums text-[#15803d] dark:text-emerald-400">
+                  {t.dashboard.budgetRuleRemainingAllowance}: {formatMoney(remainingSavingsAllowance, currency)}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex gap-2">
@@ -4313,6 +4583,27 @@ export const SavingGoalsModal: React.FC<{
             return onAddListItem('savings', name, style);
           }}
           onClose={() => setAccountPickerOpen(false)}
+        />
+      )}
+
+      {ruleBreakPrompt && (
+        <RuleBreakConfirmPopup
+          ruleLabel={ruleBreakPrompt.ruleLabel}
+          bucketLabel={ruleBreakPrompt.bucketLabel}
+          enteredAmount={ruleBreakPrompt.amount}
+          maxAllowed={ruleBreakPrompt.maxAllowed}
+          currency={currency}
+          onUseMax={() => {
+            setTargetInput(String(ruleBreakPrompt.maxAllowed));
+            setRuleBreakPrompt(null);
+          }}
+          onSwitchToCustomAndSave={() => {
+            const pending = ruleBreakPrompt;
+            setRuleBreakPrompt(null);
+            onSwitchRuleToCustom?.();
+            void executeSaveSavingGoal(pending.amount);
+          }}
+          onCancel={() => setRuleBreakPrompt(null)}
         />
       )}
     </div>
@@ -4663,14 +4954,21 @@ export const GoalsOverviewModal: React.FC<{
   monthlySpentByCategory: Record<string, number>;
   transactions: Transaction[];
   savingsList: string[];
+  expenseCategories?: string[];
+  budgetRule?: BudgetRuleConfig;
   categoryStyles?: Record<string, CategoryStyle>;
   currency: CurrencySymbol;
   isReadOnly?: boolean;
+  onUpdateBudgetRule?: (next: BudgetRuleConfig) => void;
+  onSetBudgetForCategory?: (category: string, existingGoal?: BudgetGoal) => void;
+  onSetSavingGoalForAccount?: (goal?: SavingGoal, account?: string) => void;
   onInspectBudgetGoal: (goal: BudgetGoal) => void;
+  onInspectExpenseCategory?: (category: string, budgetGoal?: BudgetGoal) => void;
   onInspectSavingGoal: (
     goal: SavingGoal,
     progress: ReturnType<typeof computeSavingGoalProgress>
   ) => void;
+  onInspectSavingsAccount?: (accountName: string) => void;
   onEditBudgetGoal: (goal?: BudgetGoal) => void;
   onEditSavingGoal: (goal?: SavingGoal) => void;
   onQuickAddSaving?: (account?: string, goalTitle?: string) => void;
@@ -4684,18 +4982,25 @@ export const GoalsOverviewModal: React.FC<{
   monthlySpentByCategory,
   transactions,
   savingsList,
+  expenseCategories = [],
+  budgetRule,
   categoryStyles,
   currency,
   isReadOnly = false,
+  onUpdateBudgetRule,
+  onSetBudgetForCategory,
+  onSetSavingGoalForAccount,
   onInspectBudgetGoal,
+  onInspectExpenseCategory,
   onInspectSavingGoal,
+  onInspectSavingsAccount,
   onEditBudgetGoal,
   onEditSavingGoal,
   onQuickAddSaving,
   onStartAddingExpense,
   onClose,
 }) => {
-  const { lang, t } = useTranslation();
+  const { t } = useTranslation();
   const [barsReady, setBarsReady] = useState(false);
 
   useEffect(() => {
@@ -4712,83 +5017,21 @@ export const GoalsOverviewModal: React.FC<{
 
   if (!activeTab) return null;
 
-  const isBudgetTab = activeTab === 'budget';
-  const fmtPlainAmount = (val: number) =>
-    Math.abs(val).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const normalizedRule = normalizeBudgetRule(budgetRule);
+  const isRuleMode = isStructuredRuleActive(normalizedRule);
 
-  const now = new Date();
-  const curYear = now.getFullYear();
-  const curMonth = now.getMonth();
-  const daysInMonth = new Date(curYear, curMonth + 1, 0).getDate();
-  const todayPacePct = Math.min(100, Math.max(0, (now.getDate() / daysInMonth) * 100));
-
-  const sortedBudgetItems = [...budgetGoals]
-    .map((goal) => {
-      const spent = monthlySpentByCategory[goal.category] || 0;
-      const pct = goal.monthlyLimit > 0 ? (spent / goal.monthlyLimit) * 100 : 0;
-      const isOver = spent > goal.monthlyLimit;
-      return { goal, spent, pct, isOver };
-    })
-    .sort((a, b) => {
-      if (a.isOver !== b.isOver) return Number(b.isOver) - Number(a.isOver);
-      return b.pct - a.pct;
+  const handleSelectStructureMode = (presetId: BudgetRulePresetId) => {
+    if (isReadOnly || !onUpdateBudgetRule) return;
+    if (normalizedRule.presetId === presetId) return;
+    const matched = BUDGET_RULE_PRESETS.find((p) => p.id === presetId);
+    onUpdateBudgetRule({
+      ...normalizedRule,
+      presetId,
+      needsPct: matched ? matched.needsPct : normalizedRule.needsPct,
+      wantsPct: matched ? matched.wantsPct : normalizedRule.wantsPct,
+      savingsPct: matched ? matched.savingsPct : normalizedRule.savingsPct,
     });
-
-  const totalBudgetLimit = budgetGoals.reduce((sum, g) => sum + g.monthlyLimit, 0);
-  const totalBudgetSpent = budgetGoals.reduce(
-    (sum, g) => sum + (monthlySpentByCategory[g.category] || 0),
-    0
-  );
-  const totalBudgetPct = totalBudgetLimit > 0 ? (totalBudgetSpent / totalBudgetLimit) * 100 : 0;
-  const overallBudgetLeft = totalBudgetLimit - totalBudgetSpent;
-  const budgetOverCount = sortedBudgetItems.filter((item) => item.isOver).length;
-  const budgetIsOver = totalBudgetPct > 100 || budgetOverCount > 0;
-  const budgetIsNear = !budgetIsOver && totalBudgetPct >= 80;
-
-  const savingProgressMap = computeAllSavingGoalProgress(
-    savingGoals,
-    transactions,
-    savingsList,
-    lang
-  );
-  const sortedSavingItems = savingGoals
-    .map((goal) => {
-      const progress =
-        savingProgressMap.get(goal.id) ||
-        computeSavingGoalProgress(goal, transactions, savingsList, lang);
-      const isFulfilled = progress.savedAmount >= goal.targetAmount;
-      return { goal, progress, isFulfilled };
-    })
-    .sort((a, b) => {
-      if (a.isFulfilled !== b.isFulfilled) {
-        return Number(a.isFulfilled) - Number(b.isFulfilled);
-      }
-      return b.goal.targetAmount - a.goal.targetAmount;
-    });
-
-  const totalSavingTarget = savingGoals.reduce((sum, g) => sum + g.targetAmount, 0);
-  const totalSavingSaved = sortedSavingItems.reduce(
-    (sum, item) => sum + Math.max(0, item.progress.savedAmount),
-    0
-  );
-  const totalSavingPct =
-    totalSavingTarget > 0 ? (totalSavingSaved / totalSavingTarget) * 100 : 0;
-  const savingReachedCount = sortedSavingItems.filter((item) => item.isFulfilled).length;
-
-  const savingsSet = new Set(savingsList);
-  let currentMonthSavedTotal = 0;
-  transactions.forEach((tx) => {
-    if (!tx.rawDate) return;
-    const d = parseLocalDate(tx.rawDate);
-    if (d.getFullYear() !== curYear || d.getMonth() !== curMonth) return;
-    if (tx.type === 'transfer') {
-      const toSav = Boolean(tx.toWallet && savingsSet.has(tx.toWallet));
-      const fromSav = Boolean(tx.fromWallet && savingsSet.has(tx.fromWallet));
-      if (toSav && !fromSav) currentMonthSavedTotal += tx.amount;
-    } else if (tx.type === 'income' && tx.wallet && savingsSet.has(tx.wallet)) {
-      currentMonthSavedTotal += tx.amount;
-    }
-  });
+  };
 
   return (
     <div
@@ -4803,7 +5046,9 @@ export const GoalsOverviewModal: React.FC<{
         <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#dcfce7] text-[#15803d] dark:bg-emerald-950/75 dark:text-emerald-400">
-              {isBudgetTab ? (
+              {isRuleMode ? (
+                <SlidersHorizontal className="h-4 w-4" strokeWidth={2.2} />
+              ) : activeTab === 'budget' ? (
                 <Target className="h-4 w-4" strokeWidth={2.2} />
               ) : (
                 <PiggyBank className="h-4 w-4" strokeWidth={2.2} />
@@ -4813,513 +5058,81 @@ export const GoalsOverviewModal: React.FC<{
               {t.dashboard.goalsOverview}
             </h3>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {!isReadOnly && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.common.close}
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Top 4-Option Budget Structure Selector: Custom | 50/30/20 | 60/20/20 | 70/20/10 */}
+        <div className="mb-3 grid shrink-0 grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
+          <button
+            type="button"
+            disabled={isReadOnly}
+            onClick={() => handleSelectStructureMode('custom')}
+            className={`min-h-[34px] cursor-pointer truncate rounded-lg px-1.5 text-[11px] font-bold transition-all disabled:cursor-default ${
+              normalizedRule.presetId === 'custom'
+                ? 'bg-[#15803d] text-white shadow-sm dark:bg-emerald-600'
+                : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-900/60 dark:hover:text-slate-100'
+            }`}
+          >
+            {t.dashboard.budgetRulePresetCustom}
+          </button>
+          {BUDGET_RULE_PRESETS.map((preset) => {
+            const active = normalizedRule.presetId === preset.id;
+            return (
               <button
+                key={preset.id}
                 type="button"
-                onClick={() => (isBudgetTab ? onEditBudgetGoal() : onEditSavingGoal())}
-                className="cursor-pointer whitespace-nowrap rounded-lg border border-emerald-200 bg-[#F4FAF6] px-2.5 py-1 text-[11px] font-bold text-[#14532d] transition-all hover:bg-emerald-100 active:scale-95 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950"
-              >
-                {t.dashboard.setBtnShort}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t.common.close}
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Segmented Tab Switcher */}
-        <div className="mb-3 grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
-          <button
-            type="button"
-            onClick={() => setActiveTab('saving')}
-            className={`flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all ${
-              !isBudgetTab
-                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
-                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-            }`}
-          >
-            <PiggyBank
-              className={`h-3.5 w-3.5 shrink-0 ${
-                !isBudgetTab ? 'text-[#15803d] dark:text-emerald-400' : ''
-              }`}
-            />
-            <span className="truncate">{t.dashboard.savingsShort}</span>
-            {savingGoals.length > 0 && (
-              <span className="font-mono-num shrink-0 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                ({savingGoals.length})
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('budget')}
-            className={`flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all ${
-              isBudgetTab
-                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
-                : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
-            }`}
-          >
-            <Target
-              className={`h-3.5 w-3.5 shrink-0 ${
-                isBudgetTab ? 'text-[#15803d] dark:text-emerald-400' : ''
-              }`}
-            />
-            <span className="truncate">{t.dashboard.budgetShort}</span>
-            {budgetGoals.length > 0 && (
-              <span className="font-mono-num shrink-0 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                ({budgetGoals.length})
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Scrollable Content */}
-        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
-          {isBudgetTab ? (
-            sortedBudgetItems.length === 0 ? (
-              <div className="mt-4 rounded-2xl border border-dashed border-emerald-200/90 bg-[#F4FAF6] p-6 text-center dark:border-slate-800 dark:bg-slate-950/50">
-                <Target className="mx-auto mb-2.5 h-7 w-7 text-[#15803d]/75 dark:text-emerald-400/75" />
-                <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  {t.dashboard.emptyBudgetDesc}
-                </p>
-                {!isReadOnly && (
-                  <button
-                    type="button"
-                    onClick={() => onEditBudgetGoal()}
-                    className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#15803d] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#14532d]"
-                  >
-                    <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-                    <span>{t.dashboard.setFirstBudget}</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-                {/* Overall Monthly Budget Summary Banner */}
-                <div className="mb-3 rounded-2xl border border-emerald-900/10 bg-[#F4FAF6] p-3.5 dark:border-slate-800 dark:bg-slate-800/60">
-                  <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    {t.dashboard.totalBudgetedSpend}
-                  </span>
-
-                  <div className="font-mono-num mt-1 flex items-baseline gap-1.5 tabular-nums">
-                    <span className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                      {formatMoney(totalBudgetSpent, currency)}
-                    </span>
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      / {fmtPlainAmount(totalBudgetLimit)}
-                    </span>
-                  </div>
-
-                  <div className="mt-2.5 flex items-center gap-2.5">
-                    <div className="relative h-1.5 flex-1 rounded-full bg-slate-200 dark:bg-slate-700">
-                      <div
-                        className={`goal-bar-fill h-full rounded-full ${
-                          budgetIsOver
-                            ? 'bg-rose-500 dark:bg-rose-400'
-                            : budgetIsNear
-                            ? 'bg-amber-500 dark:bg-amber-400'
-                            : 'bg-[#15803d] dark:bg-emerald-500'
-                        }`}
-                        style={{
-                          width: `${
-                            barsReady ? Math.min(100, Math.max(0, totalBudgetPct)) : 0
-                          }%`,
-                        }}
-                      />
-                      <span
-                        aria-hidden="true"
-                        style={{ left: `${todayPacePct}%` }}
-                        className="pointer-events-none absolute -top-[2px] h-2.5 w-[2px] -translate-x-1/2 rounded-full bg-slate-700/70 dark:bg-slate-200/80"
-                      />
-                    </div>
-                    <span
-                      className={`font-mono-num shrink-0 text-xs font-bold tabular-nums ${
-                        budgetIsOver
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : budgetIsNear
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : 'text-[#15803d] dark:text-emerald-400'
-                      }`}
-                    >
-                      {Math.round(totalBudgetPct)}%
-                    </span>
-                  </div>
-
-                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-                    <span
-                      className={`font-semibold ${
-                        budgetOverCount > 0 || totalBudgetPct > 100
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {totalBudgetPct > 100
-                        ? `${t.dashboard.exceededLimitBy} ${formatMoney(
-                            totalBudgetSpent - totalBudgetLimit,
-                            currency
-                          )}`
-                        : `${formatMoney(
-                            Math.max(0, totalBudgetLimit - totalBudgetSpent),
-                            currency
-                          )} ${t.dashboard.remainingMonth}`}
-                    </span>
-                    <span className="shrink-0 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                      {t.dashboard.todayLabel} {Math.round(todayPacePct)}%
-                    </span>
-                  </div>
-                </div>
-
-                {!isReadOnly && (
-                  <p className="mb-2 px-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                    {t.dashboard.tapRowToAddExpenseHint}
-                  </p>
-                )}
-
-                {/* Full Interactive Budget Rows (Over-budget sorted first) */}
-                <div className="space-y-2">
-                  {sortedBudgetItems.map(({ goal, spent, pct, isOver }) => {
-                    const isNear = !isOver && pct >= 80;
-                    const clampedPct = Math.min(100, Math.max(0, Math.round(pct)));
-                    const diff = goal.monthlyLimit - spent;
-
-                    return (
-                      <div
-                        key={goal.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => {
-                          if (isReadOnly) {
-                            onInspectBudgetGoal(goal);
-                            return;
-                          }
-                          if (onStartAddingExpense) {
-                            onStartAddingExpense(goal.category);
-                          } else {
-                            onEditBudgetGoal(goal);
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            if (isReadOnly) onInspectBudgetGoal(goal);
-                            else if (onStartAddingExpense) onStartAddingExpense(goal.category);
-                            else onEditBudgetGoal(goal);
-                          }
-                        }}
-                        className={`group w-full cursor-pointer rounded-xl border p-3 text-left transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] ${
-                          isOver
-                            ? 'border-rose-200/80 bg-rose-50/70 hover:bg-rose-100/60 dark:border-rose-900/60 dark:bg-rose-950/30 dark:hover:bg-rose-950/50'
-                            : 'border-emerald-900/8 bg-[#F4FAF6] hover:border-emerald-300 hover:bg-emerald-100/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-emerald-700/70 dark:hover:bg-emerald-950/30'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <CategoryIconBadge
-                              style={getCategoryStyle(categoryStyles, 'exp', goal.category)}
-                              size="xs"
-                            />
-                            <span className="truncate text-[13px] font-bold text-slate-800 group-hover:text-[#14532d] dark:text-slate-100 dark:group-hover:text-emerald-300">
-                              {goal.category}
-                            </span>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span
-                              className={`font-mono-num text-[11px] font-bold tabular-nums ${
-                                isOver
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : isNear
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-slate-500 dark:text-slate-400'
-                              }`}
-                            >
-                              {isOver
-                                ? `${t.dashboard.budgetOverBadge} ${formatMoney(
-                                    Math.abs(diff),
-                                    currency
-                                  )}`
-                                : `${formatMoney(diff, currency)} ${t.dashboard.budgetLeftSub}`}
-                            </span>
-                            {!isReadOnly && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onEditBudgetGoal(goal);
-                                }}
-                                aria-label={t.modals.editBudgetGoal}
-                                title={t.modals.editBudgetGoal}
-                                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/80 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                          <div
-                            className={`goal-bar-fill h-full rounded-full ${
-                              isOver
-                                ? 'bg-rose-500 dark:bg-rose-500'
-                                : isNear
-                                ? 'bg-amber-500 dark:bg-amber-400'
-                                : 'bg-[#15803d] dark:bg-emerald-500'
-                            }`}
-                            style={{ width: `${barsReady ? clampedPct : 0}%` }}
-                          />
-                        </div>
-
-                        <div className="font-mono-num flex items-center justify-between gap-2 text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                          <span className="truncate">{formatMoney(spent, currency)}</span>
-                          <span className="shrink-0">/{formatMoney(goal.monthlyLimit, currency)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )
-          ) : sortedSavingItems.length === 0 ? (
-            <div className="mt-4 rounded-2xl border border-dashed border-emerald-200/90 bg-[#F4FAF6] p-6 text-center dark:border-slate-800 dark:bg-slate-950/50">
-              <PiggyBank className="mx-auto mb-2.5 h-7 w-7 text-[#15803d]/75 dark:text-emerald-400/75" />
-              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {t.dashboard.emptySavingDesc}
-              </p>
-              {!isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() => onEditSavingGoal()}
-                  className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#15803d] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#14532d]"
-                >
-                  <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-                  <span>{t.dashboard.setFirstSaving}</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              {/* Overall Saving Goals Summary Banner */}
-              <div className="mb-3 rounded-2xl border border-emerald-900/10 bg-[#F4FAF6] p-3.5 dark:border-slate-800 dark:bg-slate-800/60">
-                <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  {t.dashboard.totalSavedTowardGoals}
-                </span>
-
-                <div className="font-mono-num mt-1 flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                    {formatMoney(totalSavingSaved, currency)}
-                  </span>
-                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    / {fmtPlainAmount(totalSavingTarget)}
-                  </span>
-                </div>
-
-                <div className="mt-2.5 flex items-center gap-2.5">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                    <div
-                      className="goal-bar-fill h-full rounded-full bg-[#15803d] dark:bg-emerald-500"
-                      style={{
-                        width: `${
-                          barsReady ? Math.min(100, Math.max(0, totalSavingPct)) : 0
-                        }%`,
-                      }}
-                    />
-                  </div>
-                  <span className="font-mono-num shrink-0 text-xs font-bold tabular-nums text-[#15803d] dark:text-emerald-400">
-                    {Math.round(totalSavingPct)}%
-                  </span>
-                </div>
-
-                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span className="font-semibold">
-                    {savingReachedCount === sortedSavingItems.length
-                      ? t.dashboard.allGoalsReached
-                      : savingReachedCount > 0
-                      ? `${savingReachedCount}/${sortedSavingItems.length} ${t.dashboard.reachedLabel}`
-                      : `${sortedSavingItems.length} ${
-                          sortedSavingItems.length === 1
-                            ? t.dashboard.activeGoalsSingular
-                            : t.dashboard.activeGoalsPlural
-                        }`}
-                  </span>
-                  {totalSavingTarget > totalSavingSaved && (
-                    <span className="font-mono-num shrink-0 font-semibold">
-                      {formatMoney(totalSavingTarget - totalSavingSaved, currency)}{' '}
-                      {t.modals.remainingShort}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {!isReadOnly && (
-                <p className="mb-2 px-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                  {t.dashboard.tapGoalToSaveHint}
-                </p>
-              )}
-
-              {/* Full Interactive Saving Goal Rows (Unfulfilled sorted by largest target first) */}
-              <div className="space-y-2">
-                {sortedSavingItems.map(({ goal, progress, isFulfilled }) => {
-                  const saved = Math.max(0, progress.savedAmount);
-                  const pct =
-                    goal.targetAmount > 0
-                      ? Math.min(100, Math.round((saved / goal.targetAmount) * 100))
-                      : 0;
-                  const left = Math.max(0, goal.targetAmount - saved);
-                  const showAccountSuffix = Boolean(
-                    goal.account &&
-                      goal.account.trim().toLowerCase() !== goal.title.trim().toLowerCase()
-                  );
-                  const daysText =
-                    !isFulfilled &&
-                    goal.periodType === 'period' &&
-                    progress.daysLeft !== null &&
-                    progress.daysLeft >= 0
-                      ? progress.daysLeft === 0
-                        ? t.dashboard.endsTodayLabel
-                        : `${progress.daysLeft} ${
-                            progress.daysLeft === 1
-                              ? t.dashboard.dayLeftLabel
-                              : t.dashboard.daysLeftLabel
-                          }`
-                      : '';
-
-                  return (
-                    <div
-                      key={goal.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        if (isReadOnly) {
-                          onInspectSavingGoal(goal, progress);
-                          return;
-                        }
-                        if (onQuickAddSaving) {
-                          onQuickAddSaving(goal.account || savingsList[0], goal.title);
-                        } else {
-                          onEditSavingGoal(goal);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          if (isReadOnly) onInspectSavingGoal(goal, progress);
-                          else if (onQuickAddSaving)
-                            onQuickAddSaving(goal.account || savingsList[0], goal.title);
-                          else onEditSavingGoal(goal);
-                        }
-                      }}
-                      className="group w-full cursor-pointer rounded-xl border border-emerald-900/8 bg-[#F4FAF6] p-3 text-left transition-all hover:border-emerald-300 hover:bg-emerald-100/70 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803d] dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-emerald-700/70 dark:hover:bg-emerald-950/30"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <CategoryIconBadge
-                            style={getCategoryStyle(
-                              categoryStyles,
-                              'sav',
-                              goal.account || savingsList[0] || 'Savings'
-                            )}
-                            size="xs"
-                          />
-                          <span className="truncate text-[13px] font-bold text-slate-800 group-hover:text-[#14532d] dark:text-slate-100 dark:group-hover:text-emerald-300">
-                            {goal.title}
-                            {showAccountSuffix && (
-                              <span className="font-normal text-slate-400 dark:text-slate-500">
-                                {' · '}
-                                {goal.account}
-                              </span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono-num text-[11px] font-bold tabular-nums text-[#15803d] dark:text-emerald-400">
-                            {isFulfilled ? t.dashboard.goalDoneShort : `${pct}%`}
-                          </span>
-                          {!isReadOnly && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onEditSavingGoal(goal);
-                              }}
-                              aria-label={t.modals.editSavingGoal}
-                              title={t.modals.editSavingGoal}
-                              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/80 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                        <div
-                          className="goal-bar-fill h-full rounded-full bg-[#15803d] dark:bg-emerald-500"
-                          style={{ width: `${barsReady ? pct : 0}%` }}
-                        />
-                      </div>
-
-                      <div className="font-mono-num flex items-center justify-between gap-2 text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                        <span className="truncate">{formatMoney(saved, currency)}</span>
-                        <span className="shrink-0">
-                          {isFulfilled
-                            ? formatMoney(goal.targetAmount, currency)
-                            : daysText
-                            ? `${daysText} · ${t.dashboard.leftLabel} ${formatMoney(left, currency)}`
-                            : `${t.dashboard.leftLabel} ${formatMoney(left, currency)}`}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Footer Summary + Add CTA */}
-        <div className="mt-3.5 shrink-0 border-t border-dashed border-slate-100 pt-3 dark:border-slate-800">
-          <div className="mb-2.5 flex items-center justify-between gap-2 text-[11.5px] font-bold">
-            {isBudgetTab ? (
-              <span
-                className={`font-mono-num truncate tabular-nums ${
-                  overallBudgetLeft < 0
-                    ? 'text-rose-600 dark:text-rose-400'
-                    : 'text-slate-600 dark:text-slate-300'
+                disabled={isReadOnly}
+                onClick={() => handleSelectStructureMode(preset.id)}
+                className={`font-mono-num min-h-[34px] cursor-pointer truncate rounded-lg px-1 text-[11px] font-bold tabular-nums transition-all disabled:cursor-default ${
+                  active
+                    ? 'bg-[#15803d] text-white shadow-sm dark:bg-emerald-600'
+                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-900/60 dark:hover:text-slate-100'
                 }`}
               >
-                {sortedBudgetItems.length === 0
-                  ? `${t.dashboard.leftLabel} ${formatMoney(0, currency)}`
-                  : overallBudgetLeft < 0
-                  ? `${t.dashboard.budgetOverBadge} ${formatMoney(
-                      Math.abs(overallBudgetLeft),
-                      currency
-                    )}`
-                  : `${t.dashboard.leftLabel} ${formatMoney(overallBudgetLeft, currency)}`}
-              </span>
-            ) : (
-              <span className="font-mono-num truncate tabular-nums text-[#15803d] dark:text-emerald-400">
-                {t.dashboard.monthlySavedShort}: {formatMoney(currentMonthSavedTotal, currency)}
-              </span>
-            )}
-          </div>
-          {!isReadOnly && (
-            <button
-              type="button"
-              onClick={() => (isBudgetTab ? onEditBudgetGoal() : onEditSavingGoal())}
-              className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#15803d] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#14532d]"
-            >
-              <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-              <span>{isBudgetTab ? t.modals.addBudgetBtn : t.modals.addSavingGoalBtn}</span>
-            </button>
-          )}
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Unified Scrollable Content (Same Pie Chart + Accordion Layout across all 4 modes) */}
+        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          <BudgetRuleTab
+            budgetRule={budgetRule}
+            budgetGoals={budgetGoals}
+            savingGoals={savingGoals}
+            monthlySpentByCategory={monthlySpentByCategory}
+            transactions={transactions}
+            savingsList={savingsList}
+            expenseCategories={expenseCategories}
+            categoryStyles={categoryStyles}
+            currency={currency}
+            isReadOnly={isReadOnly}
+            barsReady={barsReady}
+            initialExpandedBucket={
+              isRuleMode
+                ? activeTab === 'saving'
+                  ? 'savings'
+                  : null
+                : activeTab === 'saving'
+                ? 'savings'
+                : 'budget'
+            }
+            onUpdateBudgetRule={onUpdateBudgetRule}
+            onEditBudgetGoal={() => onEditBudgetGoal()}
+            onSetBudgetForCategory={onSetBudgetForCategory}
+            onSetSavingGoalForAccount={onSetSavingGoalForAccount}
+            onInspectExpenseCategory={onInspectExpenseCategory}
+            onInspectSavingGoal={onInspectSavingGoal}
+            onInspectSavingsAccount={onInspectSavingsAccount}
+          />
         </div>
       </div>
     </div>

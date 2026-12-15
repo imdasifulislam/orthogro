@@ -28,6 +28,8 @@ export interface NetWorthSummaryData {
   grossMagnitude: number;
 }
 
+export type NetWorthFocusSection = 'wallets' | 'savings' | 'liabilities';
+
 interface NetWorthOverviewPanelProps {
   summary: NetWorthSummaryData;
   transactions: Transaction[];
@@ -35,6 +37,7 @@ interface NetWorthOverviewPanelProps {
   savingsList: string[];
   walletBalances: Record<string, number>;
   currency: CurrencySymbol;
+  focusSection?: NetWorthFocusSection | null;
   onSelectDrilldown?: (type: DrilldownType, key?: string | null) => void;
   onInspectDebt: (tx: Transaction) => void;
   onClose: () => void;
@@ -46,6 +49,7 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
   savingsList,
   walletBalances,
   currency,
+  focusSection = null,
   onSelectDrilldown,
   onInspectDebt,
   onClose,
@@ -54,12 +58,59 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
   const tooltipId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const todayISO = getTodayISO();
 
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>((): Record<string, boolean> => {
+    if (focusSection === 'wallets') return { wallets: true };
+    if (focusSection === 'savings') return { savings_investments: true };
+    if (focusSection === 'liabilities') return { borrowed_main: true };
+    return {};
+  });
+  const [highlightedSection, setHighlightedSection] = useState<NetWorthFocusSection | null>(null);
   const [ratioHoverOpen, setRatioHoverOpen] = useState(false);
   const [ratioPinnedOpen, setRatioPinnedOpen] = useState(false);
   const ratioBadgeRef = useRef<HTMLButtonElement | null>(null);
   const ratioPopoverRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const walletsGroupRef = useRef<HTMLDivElement | null>(null);
+  const savingsGroupRef = useRef<HTMLDivElement | null>(null);
+  const liabilitiesSectionRef = useRef<HTMLElement | null>(null);
   const showRatioPopup = ratioHoverOpen || ratioPinnedOpen;
+
+  useEffect(() => {
+    if (!focusSection) return;
+    const expandKey =
+      focusSection === 'wallets'
+        ? 'wallets'
+        : focusSection === 'savings'
+        ? 'savings_investments'
+        : 'borrowed_main';
+    setExpandedIds((prev) => ({ ...prev, [expandKey]: true }));
+    setHighlightedSection(focusSection);
+
+    const scrollTimer = window.setTimeout(() => {
+      const container = scrollContainerRef.current;
+      const targetEl =
+        focusSection === 'wallets'
+          ? walletsGroupRef.current
+          : focusSection === 'savings'
+          ? savingsGroupRef.current
+          : liabilitiesSectionRef.current;
+      if (container && targetEl) {
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = targetEl.getBoundingClientRect();
+        const topOffset = container.scrollTop + (targetRect.top - containerRect.top) - 8;
+        container.scrollTo({ top: Math.max(0, topOffset), behavior: 'smooth' });
+      }
+    }, 80);
+
+    const clearHighlightTimer = window.setTimeout(() => {
+      setHighlightedSection(null);
+    }, 1300);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearHighlightTimer);
+    };
+  }, [focusSection]);
 
   useEffect(() => {
     if (!showRatioPopup) return;
@@ -177,7 +228,10 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
   const isNegativeNetWorth = summary.netWorth < 0;
 
   return (
-    <div className="no-scrollbar min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5 pb-1">
+    <div
+      ref={scrollContainerRef}
+      className="no-scrollbar min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5 pb-1"
+    >
       {/* 1. Hero Net Worth, Assets & Liabilities Overview */}
       <div className="relative">
         <section className="net-worth-card relative overflow-hidden rounded-[20px] px-4 py-3.5 text-white sm:px-5">
@@ -328,10 +382,25 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
             const pctLabel = pctNum.toFixed(1);
             const isExpanded = Boolean(expandedIds[group.id]);
 
+            const isHighlighted =
+              (group.id === 'wallets' && highlightedSection === 'wallets') ||
+              (group.id === 'savings_investments' && highlightedSection === 'savings');
+
             return (
               <div
                 key={group.id}
-                className="overflow-hidden rounded-xl border border-slate-200/80 bg-[#F8FAF9] transition-colors hover:border-emerald-300/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-emerald-500/35"
+                ref={
+                  group.id === 'wallets'
+                    ? walletsGroupRef
+                    : group.id === 'savings_investments'
+                    ? savingsGroupRef
+                    : undefined
+                }
+                className={`overflow-hidden rounded-xl border bg-[#F8FAF9] transition-all duration-300 dark:bg-slate-950/60 ${
+                  isHighlighted
+                    ? 'border-[#16845B] ring-2 ring-[#16845B]/30 dark:border-emerald-400 dark:ring-emerald-400/30'
+                    : 'border-slate-200/80 hover:border-emerald-300/70 dark:border-slate-800 dark:hover:border-emerald-500/35'
+                }`}
               >
                 <button
                   type="button"
@@ -405,7 +474,14 @@ export const NetWorthOverviewPanel: React.FC<NetWorthOverviewPanelProps> = ({
       </section>
 
       {/* 3. Liabilities Breakdown */}
-      <section className="rounded-[18px] border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      <section
+        ref={liabilitiesSectionRef}
+        className={`rounded-[18px] border bg-white p-3.5 shadow-xs transition-all duration-300 dark:bg-slate-900 ${
+          highlightedSection === 'liabilities'
+            ? 'border-rose-400 ring-2 ring-rose-500/25 dark:border-rose-500 dark:ring-rose-500/30'
+            : 'border-slate-200/90 dark:border-slate-800'
+        }`}
+      >
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <h4 className="truncate text-sm font-bold text-[#102A43] dark:text-slate-100">
             {t.modals.liabilitiesBreakdownTitle}
