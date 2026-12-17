@@ -2,16 +2,23 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Calculator,
+  Camera,
   Check,
   ChevronDown,
   FileText,
   HelpCircle,
+  Loader2,
+  MessageSquareText,
   Mic,
+  PhoneOff,
   Plus,
   Send,
   ShoppingBasket,
+  Sparkles,
   Square,
   Trash2,
+  Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { getTranslations, useTranslation } from '../i18n';
@@ -23,6 +30,19 @@ import type {
   Transaction,
   TransactionDraft,
 } from '../types';
+import {
+  blobToBase64,
+  buildAssistantContextPayload,
+  parseWithAIAssistant,
+  prepareInvoiceImage,
+  type AssistantChatTurn,
+  type PreparedImagePayload,
+} from '../utils/aiAssistantClient';
+import {
+  isLiveVoiceSupported,
+  LiveVoiceClient,
+  type LiveVoiceStatus,
+} from '../utils/liveVoiceClient';
 import {
   CategoryIconBadge,
   getCategoryStyle,
@@ -88,6 +108,90 @@ function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
+const AI_FAB_POS_STORAGE_KEY = 'orthogro_ai_fab_pos_v1';
+const AI_FAB_SIZE = 52;
+const AI_FAB_MARGIN = 12;
+
+interface AiFabRatioPos {
+  xRatio: number;
+  yRatio: number;
+}
+
+function getAiFabBounds() {
+  if (typeof window === 'undefined') {
+    return { minX: AI_FAB_MARGIN, maxX: 300, minY: 16, maxY: 600, vw: 375, vh: 740 };
+  }
+  const vw = Math.max(240, window.innerWidth);
+  const vh = Math.max(320, window.innerHeight);
+  const minX = AI_FAB_MARGIN;
+  const maxX = Math.max(minX, vw - AI_FAB_SIZE - AI_FAB_MARGIN);
+  const minY = 16;
+  const maxY = Math.max(minY, vh - AI_FAB_SIZE - 16);
+  return { minX, maxX, minY, maxY, vw, vh };
+}
+
+function clampAiFabPx(x: number, y: number): { x: number; y: number } {
+  const { minX, maxX, minY, maxY } = getAiFabBounds();
+  return {
+    x: Math.round(Math.min(maxX, Math.max(minX, x))),
+    y: Math.round(Math.min(maxY, Math.max(minY, y))),
+  };
+}
+
+function getDefaultAiFabPx(): { x: number; y: number } {
+  const { vw, vh } = getAiFabBounds();
+  const isDesktop = vw >= 1024;
+  return clampAiFabPx(
+    vw - AI_FAB_SIZE - (isDesktop ? 24 : 16),
+    vh - AI_FAB_SIZE - (isDesktop ? 24 : 80)
+  );
+}
+
+function pxToAiFabRatio(pos: { x: number; y: number }): AiFabRatioPos {
+  const { minX, maxX, minY, maxY } = getAiFabBounds();
+  const clamped = clampAiFabPx(pos.x, pos.y);
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  return {
+    xRatio: spanX > 0 ? (clamped.x - minX) / spanX : 1,
+    yRatio: spanY > 0 ? (clamped.y - minY) / spanY : 1,
+  };
+}
+
+function ratioToAiFabPx(ratio: AiFabRatioPos): { x: number; y: number } {
+  const { minX, maxX, minY, maxY } = getAiFabBounds();
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  return clampAiFabPx(
+    minX + Math.min(1, Math.max(0, ratio.xRatio)) * spanX,
+    minY + Math.min(1, Math.max(0, ratio.yRatio)) * spanY
+  );
+}
+
+function readSavedAiFabRatio(): AiFabRatioPos | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(AI_FAB_POS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AiFabRatioPos> | null;
+    if (
+      parsed &&
+      typeof parsed.xRatio === 'number' &&
+      Number.isFinite(parsed.xRatio) &&
+      typeof parsed.yRatio === 'number' &&
+      Number.isFinite(parsed.yRatio)
+    ) {
+      return {
+        xRatio: Math.min(1, Math.max(0, parsed.xRatio)),
+        yRatio: Math.min(1, Math.max(0, parsed.yRatio)),
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 interface AssistantDrawerProps {
   showButton: boolean;
   isReadOnlyPartner: boolean;
@@ -135,12 +239,20 @@ interface AssistantDrawerProps {
   onOpenChange?: (open: boolean) => void;
 }
 
+interface AssistantChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  title?: string;
+  followUps?: string[];
+}
+
 type ActivePreview =
   | { kind: 'transaction'; drafts: TransactionDraft[] }
   | { kind: 'memo'; memo: AssistantMemoDraft }
   | { kind: 'note'; note: AssistantNoteDraft }
   | { kind: 'calculation'; calc: AssistantCalculationResult }
-  | { kind: 'unknown' };
+  | { kind: 'unknown'; replyMessage?: string };
 
 type AssistantPickerState =
   | {
@@ -192,17 +304,170 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   const [showHelp, setShowHelp] = useState(false);
   const [inputText, setInputText] = useState('');
   const [assistantLang, setAssistantLang] = useState<AppLanguage>(lang);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
   const [isListening, setIsListening] = useState(false);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [isAnalyzingAI, setIsAnalyzingAI] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [aiTranscript, setAiTranscript] = useState<string | null>(null);
+  const [attachedImage, setAttachedImage] = useState<PreparedImagePayload | null>(null);
+  const [scanningImageUrl, setScanningImageUrl] = useState<string | null>(null);
   const [preview, setPreview] = useState<ActivePreview | null>(null);
+  const [chatMessages, setChatMessages] = useState<AssistantChatMessage[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activePicker, setActivePicker] = useState<AssistantPickerState | null>(null);
+  const [liveVoiceStatus, setLiveVoiceStatus] = useState<LiveVoiceStatus>('idle');
+  const [fabPos, setFabPos] = useState<{ x: number; y: number }>(() => {
+    const saved = readSavedAiFabRatio();
+    return saved ? ratioToAiFabPx(saved) : getDefaultAiFabPx();
+  });
+  const [isFabFaded, setIsFabFaded] = useState(false);
+  const [isFabDragging, setIsFabDragging] = useState(false);
+  const [welcomeStage, setWelcomeStage] = useState<'typing' | 'streaming' | 'done'>('done');
+  const [welcomeCharCount, setWelcomeCharCount] = useState<number>(0);
 
   const assistantT = getTranslations(assistantLang);
+  const welcomeGreetingText = isOnline
+    ? assistantT.assistant.emptyPromptAi
+    : assistantT.assistant.emptyPromptOffline;
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const liveVoiceRef = useRef<LiveVoiceClient | null>(null);
+  const activeVoiceUserMsgIdRef = useRef<string | null>(null);
+  const activeVoiceAiMsgIdRef = useRef<string | null>(null);
+  const previewRef = useRef<ActivePreview | null>(null);
+  previewRef.current = preview;
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
+  const fabFadeTimerRef = useRef<number | null>(null);
+  const fabSuppressClickRef = useRef(false);
+  const fabDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+    lastX: number;
+    lastY: number;
+  } | null>(null);
+  const liveVoiceStatusRef = useRef<LiveVoiceStatus>('idle');
+  liveVoiceStatusRef.current = liveVoiceStatus;
+  const pendingPostSaveNavRef = useRef<'recent_transactions' | 'saved_memos' | 'saved_notes' | null>(
+    null
+  );
+  const pendingPostSaveTimerRef = useRef<number | null>(null);
+  const liveSaveTrackingRef = useRef(false);
+  const liveSaveSawSpeakingRef = useRef(false);
+  const liveSaveSawTurnCompleteRef = useRef(false);
+
+  const scheduleFabFade = () => {
+    if (typeof window === 'undefined') return;
+    if (fabFadeTimerRef.current !== null) {
+      window.clearTimeout(fabFadeTimerRef.current);
+    }
+    setIsFabFaded(false);
+    fabFadeTimerRef.current = window.setTimeout(() => {
+      setIsFabFaded(true);
+      fabFadeTimerRef.current = null;
+    }, 4000);
+  };
+
+  useEffect(() => {
+    if (!showButton || isOpen) {
+      if (fabFadeTimerRef.current !== null) {
+        window.clearTimeout(fabFadeTimerRef.current);
+        fabFadeTimerRef.current = null;
+      }
+      setIsFabFaded(false);
+      setIsFabDragging(false);
+      fabDragRef.current = null;
+      return;
+    }
+    scheduleFabFade();
+    return () => {
+      if (fabFadeTimerRef.current !== null) {
+        window.clearTimeout(fabFadeTimerRef.current);
+        fabFadeTimerRef.current = null;
+      }
+    };
+  }, [showButton, isOpen]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      const saved = readSavedAiFabRatio();
+      setFabPos((prev) => (saved ? ratioToAiFabPx(saved) : clampAiFabPx(prev.x, prev.y)));
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setWelcomeStage('done');
+      setWelcomeCharCount(0);
+      return;
+    }
+    if (chatMessages.length > 0 || preview || showHelp) {
+      return;
+    }
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      setWelcomeStage('done');
+      setWelcomeCharCount(welcomeGreetingText.length);
+      return;
+    }
+
+    setWelcomeStage('typing');
+    setWelcomeCharCount(0);
+
+    let streamTimer: number | null = null;
+    const typingTimer = window.setTimeout(() => {
+      setWelcomeStage('streaming');
+      let count = 0;
+      const total = welcomeGreetingText.length;
+      streamTimer = window.setInterval(() => {
+        count = Math.min(total, count + 2);
+        setWelcomeCharCount(count);
+        if (count >= total) {
+          if (streamTimer !== null) {
+            window.clearInterval(streamTimer);
+            streamTimer = null;
+          }
+          setWelcomeStage('done');
+        }
+      }, 18);
+    }, 220);
+
+    return () => {
+      window.clearTimeout(typingTimer);
+      if (streamTimer !== null) {
+        window.clearInterval(streamTimer);
+      }
+    };
+  }, [isOpen, welcomeGreetingText, chatMessages.length, preview, showHelp]);
+
   const speechSupported = Boolean(getSpeechRecognitionCtor());
+  const liveVoiceSupported = isLiveVoiceSupported();
+  const mediaRecorderSupported =
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined';
+  const voiceAvailable =
+    (isOnline && liveVoiceSupported) || speechSupported || (isOnline && mediaRecorderSupported);
+
   const allAccounts = allAccountOptions?.length ? allAccountOptions : [...wallets, ...savingsList];
   const getAccountStyle = (accountName: string) =>
     getCategoryStyle(
@@ -216,7 +481,48 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   }, [lang]);
 
   useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const stopAudioStream = () => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+  };
+
+  const abortPendingAI = () => {
+    if (aiAbortRef.current) {
+      aiAbortRef.current.abort();
+      aiAbortRef.current = null;
+    }
+    setIsAnalyzingAI(false);
+    setScanningImageUrl(null);
+  };
+
+  const stopLiveVoice = () => {
+    if (liveVoiceRef.current) {
+      liveVoiceRef.current.disconnect();
+      liveVoiceRef.current = null;
+    }
+    activeVoiceUserMsgIdRef.current = null;
+    activeVoiceAiMsgIdRef.current = null;
+    setLiveVoiceStatus('idle');
+  };
+
+  useEffect(() => {
+    return () => {
+      if (liveVoiceRef.current) {
+        liveVoiceRef.current.disconnect();
+        liveVoiceRef.current = null;
+      }
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -225,10 +531,27 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         }
         recognitionRef.current = null;
       }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      }
+      stopAudioStream();
+      if (aiAbortRef.current) {
+        aiAbortRef.current.abort();
+        aiAbortRef.current = null;
+      }
+      if (pendingPostSaveTimerRef.current !== null) {
+        window.clearTimeout(pendingPostSaveTimerRef.current);
+        pendingPostSaveTimerRef.current = null;
+      }
     };
   }, []);
 
-  const stopListening = () => {
+  const stopListening = (discardAudio = false) => {
+    stopLiveVoice();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -236,36 +559,108 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         // Ignore stop errors
       }
     }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      if (discardAudio) {
+        mediaRecorderRef.current.onstop = null;
+        audioChunksRef.current = [];
+      }
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      if (discardAudio) {
+        stopAudioStream();
+      }
+    }
     setIsListening(false);
+    setIsRecordingAudio(false);
   };
+
+  const clearPendingPostSave = () => {
+    pendingPostSaveNavRef.current = null;
+    liveSaveTrackingRef.current = false;
+    liveSaveSawSpeakingRef.current = false;
+    liveSaveSawTurnCompleteRef.current = false;
+    if (pendingPostSaveTimerRef.current !== null) {
+      window.clearTimeout(pendingPostSaveTimerRef.current);
+      pendingPostSaveTimerRef.current = null;
+    }
+  };
+
+  const finishPendingPostSaveNavigation = () => {
+    const target = pendingPostSaveNavRef.current;
+    clearPendingPostSave();
+    if (!target) return;
+    stopListening(true);
+    abortPendingAI();
+    setIsOpen(false);
+    onNavigateAfterSave?.(target);
+  };
+
+  useEffect(() => {
+    if (!pendingPostSaveNavRef.current || !liveSaveTrackingRef.current) return;
+    if (liveVoiceStatus === 'speaking') {
+      liveSaveSawSpeakingRef.current = true;
+      return;
+    }
+    if (liveSaveSawTurnCompleteRef.current) {
+      if (pendingPostSaveTimerRef.current !== null) {
+        window.clearTimeout(pendingPostSaveTimerRef.current);
+      }
+      pendingPostSaveTimerRef.current = window.setTimeout(() => {
+        finishPendingPostSaveNavigation();
+      }, 450);
+    }
+  }, [liveVoiceStatus]);
 
   // Always restart fresh whenever the assistant is closed (via X, backdrop, or hardware Back)
   useEffect(() => {
     if (!isOpen) {
-      stopListening();
+      clearPendingPostSave();
+      stopListening(true);
+      abortPendingAI();
       setInputText('');
+      setAttachedImage(null);
+      setScanningImageUrl(null);
       setPreview(null);
+      setChatMessages([]);
       setShowHelp(false);
       setVoiceError(null);
+      setStatusNote(null);
+      setAiTranscript(null);
       setIsSubmitting(false);
       setActivePicker(null);
       setAssistantLang(lang);
     }
   }, [isOpen, lang]);
 
+  // Smoothly scroll chat thread to newest message
+  useEffect(() => {
+    if (!bodyScrollRef.current || (chatMessages.length === 0 && !isAnalyzingAI && liveVoiceStatus === 'idle')) return;
+    bodyScrollRef.current.scrollTo({
+      top: bodyScrollRef.current.scrollHeight,
+      behavior: 'smooth',
+    });
+  }, [chatMessages, isAnalyzingAI, liveVoiceStatus]);
+
+  // Auto-resize textarea height neatly as user types or pastes multi-line SMS
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [inputText, isOpen]);
+
   const handleClose = () => {
-    stopListening();
+    clearPendingPostSave();
+    stopListening(true);
+    abortPendingAI();
     setIsOpen(false);
   };
 
-  const runCommand = (rawCommand: string, overrideLang?: AppLanguage) => {
-    const cleaned = rawCommand.trim();
-    if (!cleaned) return;
-    const effectiveLang = overrideLang ?? assistantLang;
+  const runOfflineCommand = (cleaned: string, effectiveLang: AppLanguage) => {
     const effectiveT = getTranslations(effectiveLang);
-    setVoiceError(null);
-    setShowHelp(false);
-
     const intent = interpretAssistantCommand(cleaned, {
       lang: effectiveLang,
       transactions,
@@ -280,35 +675,391 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       currency,
       t: effectiveT,
     });
-
     setPreview(intent);
   };
 
+  const runCommand = async (
+    rawCommand: string,
+    options?: {
+      overrideLang?: AppLanguage;
+      imageOverride?: PreparedImagePayload | null;
+      audioPayload?: { mimeType: string; data: string };
+    }
+  ) => {
+    const cleaned = rawCommand.trim();
+    const imageToUse = options?.imageOverride !== undefined ? options.imageOverride : attachedImage;
+    const audioToUse = options?.audioPayload;
+
+    if (!cleaned && !imageToUse && !audioToUse) return;
+
+    const effectiveLang = options?.overrideLang ?? assistantLang;
+    const effectiveT = getTranslations(effectiveLang);
+    setVoiceError(null);
+    setStatusNote(null);
+    setAiTranscript(null);
+    setShowHelp(false);
+
+    const currentlyOnline = typeof navigator === 'undefined' ? isOnline : navigator.onLine;
+    setIsOnline(currentlyOnline);
+
+    // Offline mode -> instant local rule-based assistant (exact previous offline mode)
+    if (!currentlyOnline) {
+      if (imageToUse && !cleaned) {
+        setVoiceError(effectiveT.assistant.imageOfflineHint);
+        return;
+      }
+      if (cleaned) {
+        runOfflineCommand(cleaned, effectiveLang);
+      }
+      return;
+    }
+
+    // If live voice is currently active and user sent text/chip, forward directly into the live session!
+    if (currentlyOnline && liveVoiceRef.current && liveVoiceStatus !== 'idle' && cleaned && !imageToUse && !audioToUse) {
+      setInputText('');
+      setPreview(null);
+      activeVoiceUserMsgIdRef.current = null;
+      activeVoiceAiMsgIdRef.current = null;
+      setChatMessages((prev) => [
+        ...prev,
+        { id: `u_${Date.now()}`, role: 'user', text: cleaned },
+      ]);
+      liveVoiceRef.current.sendTextTurn(cleaned);
+      return;
+    }
+
+    // Online mode -> fast Gemini server-side AI parser
+    abortPendingAI();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    setIsAnalyzingAI(true);
+    setScanningImageUrl(imageToUse ? imageToUse.previewUrl : null);
+
+    const historyPayload: AssistantChatTurn[] = chatMessages.slice(-8).map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
+    const appendedOptimisticUser = Boolean(cleaned && !imageToUse && !audioToUse);
+    if (appendedOptimisticUser) {
+      setInputText('');
+      setPreview(null);
+      setChatMessages((prev) => [
+        ...prev,
+        { id: `u_${Date.now()}`, role: 'user', text: cleaned },
+      ]);
+    }
+
+    try {
+      const result = await parseWithAIAssistant({
+        text: cleaned,
+        image: imageToUse ? { mimeType: imageToUse.mimeType, data: imageToUse.data } : undefined,
+        audio: audioToUse,
+        history: historyPayload,
+        lang: effectiveLang,
+        transactions,
+        wallets,
+        savingsList,
+        walletBalances,
+        netWorth,
+        expenseCategories,
+        incomeCategories,
+        expenseSubCategories,
+        defaultEntry,
+        currency,
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      if (result.kind === 'network_offline') {
+        setIsOnline(false);
+        if (cleaned) {
+          setStatusNote(effectiveT.assistant.offlineFallbackNote);
+          runOfflineCommand(cleaned, effectiveLang);
+        } else {
+          setVoiceError(effectiveT.assistant.imageOfflineHint);
+        }
+        return;
+      }
+
+      if (result.kind === 'api_error') {
+        setVoiceError(result.message);
+        return;
+      }
+
+      if (result.transcript) {
+        setAiTranscript(result.transcript);
+        if (!cleaned && result.kind !== 'chat') {
+          setInputText(result.transcript);
+        }
+      }
+
+      if (imageToUse) {
+        setAttachedImage(null);
+      }
+
+      if (result.kind === 'chat') {
+        const userDisplayText = !appendedOptimisticUser ? cleaned || result.transcript || '' : '';
+        setPreview(null);
+        setInputText('');
+        setChatMessages((prev) => [
+          ...prev,
+          ...(userDisplayText
+            ? [
+                {
+                  id: `u_${Date.now()}`,
+                  role: 'user' as const,
+                  text: userDisplayText,
+                },
+              ]
+            : []),
+          {
+            id: `a_${Date.now() + 1}`,
+            role: 'assistant' as const,
+            title: result.chat.title,
+            text: result.chat.reply,
+            followUps: result.chat.followUps,
+          },
+        ]);
+      } else if (result.kind === 'transaction') {
+        setPreview({ kind: 'transaction', drafts: result.drafts });
+      } else if (result.kind === 'memo') {
+        setPreview({ kind: 'memo', memo: result.memo });
+      } else if (result.kind === 'note') {
+        setPreview({ kind: 'note', note: result.note });
+      } else if (result.kind === 'calculation') {
+        setPreview({ kind: 'calculation', calc: result.calc });
+      } else {
+        setPreview({ kind: 'unknown', replyMessage: result.replyMessage });
+      }
+    } finally {
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+        setIsAnalyzingAI(false);
+        setScanningImageUrl(null);
+      }
+    }
+  };
+
   const handleSwitchAssistantLang = (nextLang: AppLanguage) => {
-    if (isListening) stopListening();
+    if (isListening || isRecordingAudio || liveVoiceStatus !== 'idle') stopListening(true);
     setVoiceError(null);
     setAssistantLang(nextLang);
     if (preview && (preview.kind === 'calculation' || preview.kind === 'unknown') && inputText.trim()) {
-      runCommand(inputText, nextLang);
+      void runCommand(inputText, { overrideLang: nextLang });
     }
   };
 
   const runCommandRef = useRef(runCommand);
   runCommandRef.current = runCommand;
 
-  const startListening = () => {
-    const SpeechRecCtor = getSpeechRecognitionCtor();
-    if (!SpeechRecCtor) {
-      setVoiceError(getTranslations(assistantLang).assistant.voiceUnsupported);
+  const appendLiveTranscript = (role: 'user' | 'assistant', chunk: string) => {
+    if (!chunk) return;
+    if (role === 'user') {
+      activeVoiceAiMsgIdRef.current = null;
+      const existingId = activeVoiceUserMsgIdRef.current;
+      if (existingId) {
+        setChatMessages((prev) =>
+          prev.map((m) => (m.id === existingId ? { ...m, text: m.text + chunk } : m))
+        );
+      } else {
+        const nextId = `vu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        activeVoiceUserMsgIdRef.current = nextId;
+        setChatMessages((prev) => [...prev, { id: nextId, role: 'user', text: chunk.trimStart() }]);
+      }
+    } else {
+      activeVoiceUserMsgIdRef.current = null;
+      const existingId = activeVoiceAiMsgIdRef.current;
+      if (existingId) {
+        setChatMessages((prev) =>
+          prev.map((m) => (m.id === existingId ? { ...m, text: m.text + chunk } : m))
+        );
+      } else {
+        const nextId = `va_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        activeVoiceAiMsgIdRef.current = nextId;
+        setChatMessages((prev) => [
+          ...prev,
+          { id: nextId, role: 'assistant', text: chunk.trimStart() },
+        ]);
+      }
+    }
+  };
+
+  const triggerLiveConfirmSaveRef = useRef<() => void>(() => {});
+
+  const startLiveVoiceSession = async () => {
+    if (liveVoiceStatus !== 'idle') {
+      stopLiveVoice();
       return;
     }
 
-    if (isListening) {
-      stopListening();
-      return;
-    }
-
+    stopListening(true);
+    abortPendingAI();
     setVoiceError(null);
+    setStatusNote(null);
+    setAiTranscript(null);
+    setShowHelp(false);
+
+    const client = new LiveVoiceClient({
+      onStatusChange: (status) => {
+        setLiveVoiceStatus(status);
+      },
+      onInputTranscript: (chunk) => {
+        appendLiveTranscript('user', chunk);
+      },
+      onOutputTranscript: (chunk) => {
+        appendLiveTranscript('assistant', chunk);
+      },
+      onTurnComplete: () => {
+        activeVoiceUserMsgIdRef.current = null;
+        activeVoiceAiMsgIdRef.current = null;
+        if (liveSaveTrackingRef.current) {
+          liveSaveSawTurnCompleteRef.current = true;
+          if (pendingPostSaveNavRef.current && liveVoiceStatusRef.current !== 'speaking') {
+            if (pendingPostSaveTimerRef.current !== null) {
+              window.clearTimeout(pendingPostSaveTimerRef.current);
+            }
+            pendingPostSaveTimerRef.current = window.setTimeout(() => {
+              finishPendingPostSaveNavigation();
+            }, 450);
+          }
+        }
+      },
+      onPreview: (incoming) => {
+        if (incoming.kind === 'transaction') {
+          setPreview({ kind: 'transaction', drafts: incoming.drafts });
+        } else if (incoming.kind === 'memo') {
+          setPreview({ kind: 'memo', memo: incoming.memo });
+        } else if (incoming.kind === 'note') {
+          setPreview({ kind: 'note', note: incoming.note });
+        }
+      },
+      onConfirmSave: () => {
+        triggerLiveConfirmSaveRef.current();
+      },
+      onError: (msg) => {
+        liveVoiceRef.current = null;
+        setLiveVoiceStatus('idle');
+        setVoiceError(msg);
+      },
+      onEnded: (reason) => {
+        liveVoiceRef.current = null;
+        activeVoiceUserMsgIdRef.current = null;
+        activeVoiceAiMsgIdRef.current = null;
+        setLiveVoiceStatus('idle');
+        if (reason === 'timeout') {
+          setStatusNote(getTranslations(assistantLang).assistant.liveSessionTimeoutNote);
+        }
+      },
+    });
+
+    liveVoiceRef.current = client;
+    await client.connect({
+      lang: assistantLang,
+      context: buildAssistantContextPayload({
+        transactions,
+        wallets,
+        savingsList,
+        walletBalances,
+        netWorth,
+        expenseCategories,
+        incomeCategories,
+        expenseSubCategories,
+        defaultEntry,
+        currency,
+      }),
+    });
+  };
+
+  const startAudioRecordingForAI = async () => {
+    const voiceA = getTranslations(assistantLang).assistant;
+    if (!mediaRecorderSupported) {
+      setVoiceError(voiceA.voiceUnsupported);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(
+        (m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)
+      );
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        setIsRecordingAudio(false);
+        setIsListening(false);
+        stopAudioStream();
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        if (chunks.length === 0) return;
+
+        const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
+        const audioBlob = new Blob(chunks, { type: mimeType });
+        if (audioBlob.size < 400) {
+          setVoiceError(voiceA.voiceNoSpeech);
+          return;
+        }
+        try {
+          const base64 = await blobToBase64(audioBlob);
+          void runCommandRef.current('', {
+            audioPayload: { mimeType: mimeType.split(';')[0] || 'audio/webm', data: base64 },
+          });
+        } catch {
+          setVoiceError(voiceA.voiceError);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingAudio(true);
+      setIsListening(true);
+    } catch {
+      stopAudioStream();
+      setIsRecordingAudio(false);
+      setIsListening(false);
+      setVoiceError(voiceA.voiceMicDenied);
+    }
+  };
+
+  const startListening = () => {
+    if (liveVoiceStatus !== 'idle' || isListening || isRecordingAudio) {
+      stopListening(false);
+      return;
+    }
+
+    const currentlyOnline = typeof navigator === 'undefined' ? isOnline : navigator.onLine;
+    setIsOnline(currentlyOnline);
+
+    // Online mode -> Real-Time Interactive Gemini Live two-way voice!
+    if (currentlyOnline && liveVoiceSupported) {
+      void startLiveVoiceSession();
+      return;
+    }
+
+    // Offline (or unsupported Web Audio) -> Local SpeechRecognition / audio fallback
+    setVoiceError(null);
+    const SpeechRecCtor = getSpeechRecognitionCtor();
+
+    if (!SpeechRecCtor) {
+      if (currentlyOnline && mediaRecorderSupported) {
+        void startAudioRecordingForAI();
+      } else {
+        setVoiceError(getTranslations(assistantLang).assistant.voiceUnsupported);
+      }
+      return;
+    }
+
     const recognition = new SpeechRecCtor();
     recognition.lang = assistantLang === 'bn' ? 'bn-BD' : 'en-US';
     recognition.interimResults = true;
@@ -334,7 +1085,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       const trimmed = fullText.trim();
       setInputText(trimmed);
       if (hasFinal && trimmed) {
-        runCommandRef.current(trimmed);
+        void runCommandRef.current(trimmed);
       }
     };
 
@@ -345,6 +1096,12 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         setVoiceError(voiceA.voicePermissionDenied);
       } else if (event.error === 'no-speech') {
         setVoiceError(voiceA.voiceNoSpeech);
+      } else if (
+        currentlyOnline &&
+        mediaRecorderSupported &&
+        (event.error === 'network' || event.error === 'audio-capture' || event.error === 'language-not-supported')
+      ) {
+        void startAudioRecordingForAI();
       } else if (event.error !== 'aborted') {
         setVoiceError(voiceA.voiceError);
       }
@@ -360,24 +1117,128 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       recognition.start();
     } catch {
       setIsListening(false);
-      setVoiceError(getTranslations(assistantLang).assistant.voiceError);
+      if (currentlyOnline && mediaRecorderSupported) {
+        void startAudioRecordingForAI();
+      } else {
+        setVoiceError(getTranslations(assistantLang).assistant.voiceError);
+      }
     }
   };
 
-  const handleSaveTxPreview = async () => {
+  const handleImagePicked = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    if (!isOnline) {
+      setVoiceError(assistantT.assistant.imageOfflineHint);
+      return;
+    }
+
+    setVoiceError(null);
+    setStatusNote(null);
+    try {
+      const prepared = await prepareInvoiceImage(file);
+      setAttachedImage(prepared);
+      // Immediately scan the receipt if no text is being drafted
+      if (!inputText.trim()) {
+        void runCommand('', { imageOverride: prepared });
+      }
+    } catch {
+      setVoiceError(assistantT.assistant.imageReadError);
+    }
+  };
+
+  const handlePasteSmsAction = async () => {
+    setVoiceError(null);
+    setStatusNote(null);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+      try {
+        const clip = (await navigator.clipboard.readText()).trim();
+        if (clip) {
+          setInputText(clip);
+          void runCommand(clip);
+          return;
+        }
+      } catch {
+        // Clipboard permission denied or unavailable; fall through to focusing input
+      }
+    }
+    setStatusNote(assistantT.assistant.clipboardEmptyHint);
+    inputRef.current?.focus();
+  };
+
+  const handleSaveTxPreview = async (fromVoiceTool = false) => {
     if (preview?.kind !== 'transaction') return;
     if (isReadOnlyPartner) {
       onNotify('info', assistantT.sharing.readOnlyToast);
       return;
     }
+    const draftsToSave = preview.drafts;
+    const liveClient = liveVoiceRef.current;
+    const isVoiceLive = liveClient !== null && liveVoiceStatusRef.current !== 'idle';
+
+    if (isVoiceLive) {
+      liveSaveTrackingRef.current = true;
+      liveSaveSawSpeakingRef.current = liveVoiceStatusRef.current === 'speaking';
+      liveSaveSawTurnCompleteRef.current = false;
+    }
+
     setIsSubmitting(true);
     try {
-      const ok = await onSaveTransactions(preview.drafts);
-      if (ok) {
-        setPreview(null);
-        setInputText('');
-        handleClose();
-        onNavigateAfterSave?.('recent_transactions');
+      const ok = await onSaveTransactions(draftsToSave);
+      if (!ok) {
+        clearPendingPostSave();
+        return;
+      }
+
+      setPreview(null);
+      setInputText('');
+
+      if (isVoiceLive && liveClient) {
+        pendingPostSaveNavRef.current = 'recent_transactions';
+        if (!fromVoiceTool) {
+          liveClient.sendTextTurn(
+            assistantLang === 'bn'
+              ? '[System note: User tapped Save and the transaction has been added. Say warmly aloud in 1 short sentence: "ট্রানজেকশন এড করা হয়েছে।" and nothing else.]'
+              : '[System note: User tapped Save and the transaction has been added. Say warmly aloud in 1 short sentence: "Transaction has been added." and nothing else.]'
+          );
+        }
+        if (liveSaveSawTurnCompleteRef.current && liveVoiceStatusRef.current !== 'speaking') {
+          if (pendingPostSaveTimerRef.current !== null) {
+            window.clearTimeout(pendingPostSaveTimerRef.current);
+          }
+          pendingPostSaveTimerRef.current = window.setTimeout(() => {
+            finishPendingPostSaveNavigation();
+          }, 450);
+        } else {
+          if (pendingPostSaveTimerRef.current !== null) {
+            window.clearTimeout(pendingPostSaveTimerRef.current);
+          }
+          pendingPostSaveTimerRef.current = window.setTimeout(() => {
+            finishPendingPostSaveNavigation();
+          }, 6500);
+        }
+      } else {
+        const addedMsg =
+          draftsToSave.length > 1
+            ? assistantT.assistant.txAddedMultiChat.replace('{count}', String(draftsToSave.length))
+            : assistantT.assistant.txAddedSingleChat;
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `saved_${Date.now()}`,
+            role: 'assistant',
+            text: addedMsg,
+          },
+        ]);
+        pendingPostSaveNavRef.current = 'recent_transactions';
+        if (pendingPostSaveTimerRef.current !== null) {
+          window.clearTimeout(pendingPostSaveTimerRef.current);
+        }
+        pendingPostSaveTimerRef.current = window.setTimeout(() => {
+          finishPendingPostSaveNavigation();
+        }, 1250);
       }
     } finally {
       setIsSubmitting(false);
@@ -471,28 +1332,124 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     }
   };
 
+  triggerLiveConfirmSaveRef.current = () => {
+    const current = previewRef.current;
+    if (!current || isSubmitting) return;
+    if (current.kind === 'transaction') {
+      void handleSaveTxPreview(true);
+    } else if (current.kind === 'memo') {
+      void handleSaveMemoPreview(false);
+    } else if (current.kind === 'note') {
+      void handleSaveNotePreview();
+    }
+  };
+
   const triggerExample = (example: string) => {
-    setInputText(example);
-    runCommand(example);
+    void runCommand(example);
   };
 
   if (!showButton && !isOpen) return null;
 
   return (
     <>
-      {/* Floating Assistant Trigger above bottom nav bar */}
+      {/* Draggable Floating Assistant Orb */}
       {showButton && !isOpen && (
         <button
           type="button"
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            scheduleFabFade();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore capture errors on synthetic events
+            }
+            fabDragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              originX: fabPos.x,
+              originY: fabPos.y,
+              moved: false,
+              lastX: fabPos.x,
+              lastY: fabPos.y,
+            };
+          }}
+          onPointerMove={(e) => {
+            const drag = fabDragRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            const dx = e.clientX - drag.startX;
+            const dy = e.clientY - drag.startY;
+            if (!drag.moved && Math.hypot(dx, dy) > 6) {
+              drag.moved = true;
+              setIsFabDragging(true);
+            }
+            if (drag.moved) {
+              const clamped = clampAiFabPx(drag.originX + dx, drag.originY + dy);
+              drag.lastX = clamped.x;
+              drag.lastY = clamped.y;
+              setFabPos(clamped);
+            }
+          }}
+          onPointerUp={(e) => {
+            const drag = fabDragRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            try {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              // Ignore release errors
+            }
+            if (drag.moved) {
+              const finalPos = clampAiFabPx(drag.lastX, drag.lastY);
+              setFabPos(finalPos);
+              try {
+                localStorage.setItem(
+                  AI_FAB_POS_STORAGE_KEY,
+                  JSON.stringify(pxToAiFabRatio(finalPos))
+                );
+              } catch {
+                // Ignore storage errors
+              }
+              fabSuppressClickRef.current = true;
+              window.setTimeout(() => {
+                fabSuppressClickRef.current = false;
+              }, 80);
+            }
+            fabDragRef.current = null;
+            setIsFabDragging(false);
+            scheduleFabFade();
+          }}
+          onPointerCancel={(e) => {
+            const drag = fabDragRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            fabDragRef.current = null;
+            setIsFabDragging(false);
+            scheduleFabFade();
+          }}
+          onMouseEnter={scheduleFabFade}
+          onFocus={scheduleFabFade}
           onClick={() => {
+            if (fabSuppressClickRef.current) {
+              fabSuppressClickRef.current = false;
+              return;
+            }
             setIsOpen(true);
             window.setTimeout(() => inputRef.current?.focus(), 60);
           }}
+          style={{ left: `${fabPos.x}px`, top: `${fabPos.y}px` }}
           aria-label={assistantT.assistant.openAria}
           title={assistantT.assistant.title}
-          className="fixed right-4 bottom-20 z-30 flex h-12 w-12 items-center justify-center rounded-full border border-slate-200/90 bg-slate-100 text-[#16845B] shadow-md shadow-slate-900/10 transition-transform hover:scale-105 hover:bg-slate-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] focus-visible:ring-offset-2 lg:right-6 lg:bottom-6 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:shadow-black/35 dark:hover:bg-slate-700"
+          className={`fixed z-[45] flex h-[52px] w-[52px] touch-none select-none items-center justify-center rounded-full bg-gradient-to-br from-[#1B9E6E] via-[#16845B] to-[#0D593D] text-white ring-1 ring-white/35 backdrop-blur-md transition-[opacity,transform,box-shadow] duration-500 ease-out focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16845B] focus-visible:ring-offset-2 dark:from-emerald-500 dark:via-[#16845B] dark:to-emerald-900 dark:ring-emerald-300/30 ${
+            isFabDragging
+              ? 'scale-105 cursor-grabbing opacity-100 shadow-[0_14px_30px_-4px_rgba(22,132,91,0.7)]'
+              : `${
+                  isFabFaded ? 'opacity-50 hover:opacity-100' : 'opacity-100'
+                } cursor-grab shadow-[0_8px_22px_-4px_rgba(22,132,91,0.52),0_2px_6px_rgba(16,42,67,0.18)] hover:scale-105 active:scale-95 dark:shadow-[0_10px_28px_-4px_rgba(0,0,0,0.65)]`
+          }`}
         >
-          <Bot className="h-5 w-5" />
+          <Bot className="h-[22px] w-[22px] drop-shadow-xs" />
         </button>
       )}
 
@@ -510,14 +1467,17 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 dark:border-slate-800">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#16845B]/12 text-[#16845B] dark:bg-emerald-500/15 dark:text-emerald-400">
-                  <Bot className="h-5 w-5" />
+                  {isOnline ? <Sparkles className="h-5 w-5" /> : <Bot className="h-5 w-5" />}
                 </div>
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-extrabold text-[#102A43] sm:text-base dark:text-slate-100">
                     {assistantT.assistant.title}
                   </h2>
-                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {assistantT.assistant.subtitle}
+                  <p className="flex items-center gap-1 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {!isOnline && <WifiOff className="h-3 w-3 shrink-0 text-slate-400" />}
+                    <span className="truncate">
+                      {isOnline ? assistantT.assistant.subtitleAi : assistantT.assistant.subtitleOffline}
+                    </span>
                   </p>
                 </div>
               </div>
@@ -582,8 +1542,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               </div>
             </div>
 
-            {/* Scrollable Body: Help Guide OR Active Preview / Quick Starters */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            {/* Scrollable Body: Help Guide OR Active Preview / Chat / Quick Starters */}
+            <div ref={bodyScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-5">
               {showHelp ? (
                 <div className="space-y-4">
                   <div>
@@ -592,6 +1552,17 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                     </h3>
                     <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                       {assistantT.assistant.helpIntro}
+                    </p>
+                  </div>
+
+                  {/* AI Mode Highlights */}
+                  <div className="space-y-1.5 rounded-2xl border border-emerald-500/20 bg-emerald-50/50 p-3 dark:border-emerald-500/20 dark:bg-emerald-950/25">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#16845B] dark:text-emerald-400">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>{assistantT.assistant.helpGroupAiSmart}</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                      {assistantT.assistant.helpAiSmartDesc}
                     </p>
                   </div>
 
@@ -604,8 +1575,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       {[
                         assistantT.assistant.exTx1,
                         assistantT.assistant.exTx2,
+                        assistantT.assistant.exDeposit,
                         assistantT.assistant.exTx3,
                         assistantT.assistant.exTx4,
+                        ...(isOnline ? [assistantT.assistant.exSmsSample] : []),
                       ].map((ex) => (
                         <button
                           key={ex}
@@ -676,10 +1649,96 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                       ))}
                     </div>
                   </div>
+                  {/* Group 5: AI Chat & Money Tips */}
+                  <div className="space-y-1.5 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <div className="text-xs font-bold text-[#16845B] dark:text-emerald-400">
+                      {assistantT.assistant.helpGroupChat}
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                      {assistantT.assistant.helpChatDesc}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[assistantT.assistant.exChatTips, assistantT.assistant.exChatApp].map((ex) => (
+                        <button
+                          key={ex}
+                          type="button"
+                          onClick={() => triggerExample(ex)}
+                          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs font-medium text-[#102A43] transition-colors hover:border-[#16845B] hover:bg-emerald-50/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500"
+                        >
+                          {ex}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : isAnalyzingAI && scanningImageUrl ? (
+                <div className="flex flex-col items-center gap-3 rounded-2xl border border-emerald-500/25 bg-emerald-50/40 p-4 text-center dark:border-emerald-500/25 dark:bg-emerald-950/20">
+                  <div className="relative w-full max-w-[260px] overflow-hidden rounded-2xl border border-emerald-500/35 bg-slate-950/90 shadow-lg shadow-emerald-950/15">
+                    <img
+                      src={scanningImageUrl}
+                      alt={assistantT.assistant.aiScanningReceipt}
+                      className="max-h-[260px] w-full object-contain opacity-90"
+                    />
+                    {/* Subtle scanner tint & corner viewfinder brackets */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-emerald-950/15"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-2.5 left-2.5 h-5 w-5 rounded-tl-md border-t-2 border-l-2 border-emerald-400"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-2.5 right-2.5 h-5 w-5 rounded-tr-md border-t-2 border-r-2 border-emerald-400"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-2.5 left-2.5 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-emerald-400"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-2.5 bottom-2.5 h-5 w-5 rounded-br-md border-r-2 border-b-2 border-emerald-400"
+                    />
+                    {/* Animated sweeping laser beam */}
+                    <div aria-hidden="true" className="receipt-scan-beam" />
+                  </div>
+
+                  <div className="flex items-center gap-2 text-sm font-bold text-[#102A43] dark:text-slate-100">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#16845B] dark:text-emerald-400" />
+                    <span>{assistantT.assistant.aiScanningReceipt}</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={abortPendingAI}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    {assistantT.assistant.aiCancelBtn}
+                  </button>
                 </div>
               ) : preview ? (
                 /* --- ACTIVE PREVIEW CARD --- */
                 <div className="space-y-3">
+                  {chatMessages.length > 0 && (
+                    <div className="flex items-center justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setPreview(null)}
+                        className="text-xs font-semibold text-slate-500 hover:text-[#16845B] dark:text-slate-400 dark:hover:text-emerald-400"
+                      >
+                        ← {assistantT.assistant.dismissPreviewBtn}
+                      </button>
+                    </div>
+                  )}
+                  {aiTranscript && (
+                    <div className="rounded-xl border border-emerald-500/20 bg-emerald-50/50 px-3 py-2 text-xs text-slate-700 dark:border-emerald-500/20 dark:bg-emerald-950/25 dark:text-slate-200">
+                      <span className="font-bold text-[#16845B] dark:text-emerald-400">
+                        {assistantT.assistant.aiHeardLabel}{' '}
+                      </span>
+                      <span>{aiTranscript}</span>
+                    </div>
+                  )}
                   {preview.kind === 'calculation' && (
                     <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/60">
                       <div className="flex items-center gap-2 text-xs font-bold text-[#16845B] dark:text-emerald-400">
@@ -743,8 +1802,26 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                             className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/60"
                           >
                             {preview.drafts.length > 1 && (
-                              <div className="text-[11px] font-bold text-slate-500">
-                                {assistantT.assistant.entryWord} #{idx + 1}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="text-[11px] font-bold text-slate-500">
+                                  {assistantT.assistant.entryWord} #{idx + 1}
+                                </div>
+                                <button
+                                  type="button"
+                                  aria-label={assistantT.assistant.removeEntryAria}
+                                  onClick={() =>
+                                    setPreview((prev) => {
+                                      if (prev?.kind !== 'transaction') return prev;
+                                      const remaining = prev.drafts.filter((_, i) => i !== idx);
+                                      return remaining.length > 0
+                                        ? { kind: 'transaction', drafts: remaining }
+                                        : null;
+                                    })
+                                  }
+                                  className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
                               </div>
                             )}
 
@@ -1021,6 +2098,42 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                               </button>
                             )}
+
+                            {(draft.useCharge || draft.charge || draft.note) && (
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                {(draft.useCharge || draft.charge) && (
+                                  <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900">
+                                    <span className="shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      {assistantT.assistant.chargeLabel}
+                                    </span>
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0"
+                                      value={draft.charge}
+                                      onChange={(e) =>
+                                        updateDraft({
+                                          charge: e.target.value,
+                                          useCharge: parseFloat(e.target.value) > 0,
+                                        })
+                                      }
+                                      className="font-mono-num min-w-0 flex-1 bg-transparent text-right text-xs font-bold text-[#102A43] focus:outline-none dark:text-slate-100"
+                                    />
+                                  </div>
+                                )}
+                                {draft.note && (
+                                  <input
+                                    type="text"
+                                    placeholder={assistantT.assistant.noteLabel}
+                                    value={draft.note}
+                                    onChange={(e) => updateDraft({ note: e.target.value })}
+                                    className={`min-h-[36px] rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 ${
+                                      draft.useCharge || draft.charge ? '' : 'sm:col-span-2'
+                                    }`}
+                                  />
+                                )}
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -1029,7 +2142,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                         <button
                           type="button"
                           disabled={isSubmitting}
-                          onClick={handleSaveTxPreview}
+                          onClick={() => void handleSaveTxPreview(false)}
                           className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#16845B] px-3 py-2 text-xs font-bold text-white hover:bg-[#126B4A] disabled:opacity-60"
                         >
                           <Check className="h-4 w-4 shrink-0" />
@@ -1269,7 +2382,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                         {assistantT.assistant.unknownTitle}
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
-                        {assistantT.assistant.unknownDesc}
+                        {preview.replyMessage || assistantT.assistant.unknownDesc}
                       </p>
                       <button
                         type="button"
@@ -1282,38 +2395,245 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
                     </div>
                   )}
                 </div>
-              ) : (
-                /* --- INITIAL QUICK EXAMPLES --- */
+              ) : chatMessages.length > 0 ? (
+                /* --- CONVERSATIONAL AI CHAT THREAD --- */
                 <div className="space-y-3">
-                  <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    {assistantT.assistant.helpIntro}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      assistantT.assistant.exTx1,
-                      assistantT.assistant.exMemo1,
-                      assistantT.assistant.exNote1,
-                      assistantT.assistant.exCalc2,
-                    ].map((ex) => (
-                      <button
-                        key={ex}
-                        type="button"
-                        onClick={() => triggerExample(ex)}
-                        className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs font-medium text-[#102A43] transition-colors hover:border-[#16845B] hover:bg-emerald-50/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500"
-                      >
-                        {ex}
-                      </button>
-                    ))}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#16845B] dark:text-emerald-400">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{assistantT.assistant.helpGroupChat}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        abortPendingAI();
+                        setChatMessages([]);
+                        setVoiceError(null);
+                      }}
+                      className="text-[11px] font-semibold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      {assistantT.assistant.chatClearBtn}
+                    </button>
                   </div>
+
+                  <div className="space-y-2.5">
+                    {chatMessages.map((msg, msgIdx) => {
+                      const isLatestAssistant =
+                        msg.role === 'assistant' && msgIdx === chatMessages.length - 1;
+                      if (msg.role === 'user') {
+                        return (
+                          <div key={msg.id} className="flex justify-end">
+                            <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#16845B] px-3.5 py-2.5 text-xs leading-relaxed font-medium text-white">
+                              {msg.text}
+                            </div>
+                          </div>
+                        );
+                      }
+                      const lines = msg.text
+                        .split('\n')
+                        .map((l) => l.trim())
+                        .filter(Boolean);
+                      return (
+                        <div key={msg.id} className="space-y-2">
+                          <div className="max-w-[95%] rounded-2xl rounded-bl-md border border-slate-200 bg-slate-50/90 px-3.5 py-3 text-xs leading-relaxed text-[#102A43] dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100">
+                            {msg.title && (
+                              <p className="mb-1.5 text-xs font-extrabold text-[#14532d] dark:text-emerald-300">
+                                {msg.title}
+                              </p>
+                            )}
+                            <div className="space-y-1.5">
+                              {lines.map((line, i) =>
+                                line.startsWith('- ') || line.startsWith('• ') ? (
+                                  <div key={i} className="flex items-start gap-1.5">
+                                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#16845B] dark:bg-emerald-400" />
+                                    <span>{line.slice(2)}</span>
+                                  </div>
+                                ) : (
+                                  <p key={i}>{line}</p>
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          {isLatestAssistant &&
+                            !isAnalyzingAI &&
+                            msg.followUps &&
+                            msg.followUps.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {msg.followUps.map((f) => (
+                                  <button
+                                    key={f}
+                                    type="button"
+                                    onClick={() => void runCommand(f)}
+                                    className="rounded-xl border border-emerald-500/25 bg-emerald-50/50 px-3 py-1.5 text-left text-[11px] font-semibold text-[#14532d] transition-colors hover:bg-emerald-100/70 dark:border-emerald-500/25 dark:bg-emerald-950/35 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                                  >
+                                    {f}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                        </div>
+                      );
+                    })}
+
+                    {isAnalyzingAI && (
+                      <div className="flex items-center justify-between gap-2 rounded-2xl rounded-bl-md border border-slate-200 bg-slate-50/90 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
+                        <div className="flex items-center gap-1.5" aria-label={assistantT.assistant.aiThinking}>
+                          <span className="h-2 w-2 animate-bounce rounded-full bg-[#16845B] [animation-delay:-0.3s] dark:bg-emerald-400" />
+                          <span className="h-2 w-2 animate-bounce rounded-full bg-[#16845B] [animation-delay:-0.15s] dark:bg-emerald-400" />
+                          <span className="h-2 w-2 animate-bounce rounded-full bg-[#16845B] dark:bg-emerald-400" />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={abortPendingAI}
+                          className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200"
+                        >
+                          {assistantT.assistant.aiCancelBtn}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                /* --- CHAT-STYLE INCOMING WELCOME MESSAGE --- */
+                <div className="space-y-3 py-1">
+                  {welcomeStage === 'typing' ? (
+                    <div
+                      className="animate-chat-msg-in inline-flex items-center gap-1.5 rounded-2xl rounded-bl-md border border-slate-200 bg-slate-50/90 px-3.5 py-3 dark:border-slate-800 dark:bg-slate-950/70"
+                      aria-label={assistantT.assistant.aiThinking}
+                    >
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#16845B] [animation-delay:-0.3s] dark:bg-emerald-400" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#16845B] [animation-delay:-0.15s] dark:bg-emerald-400" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#16845B] dark:bg-emerald-400" />
+                    </div>
+                  ) : (
+                    <div className="animate-chat-msg-in flex justify-start">
+                      <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-slate-200 bg-slate-50/90 px-3.5 py-2.5 text-xs leading-relaxed font-medium text-[#102A43] shadow-2xs dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100">
+                        {welcomeStage === 'streaming'
+                          ? welcomeGreetingText.slice(0, welcomeCharCount)
+                          : welcomeGreetingText}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Bottom Input + Mic Bar */}
-            <div className="border-t border-slate-200 bg-slate-50/70 p-3.5 sm:px-5 dark:border-slate-800 dark:bg-slate-950/50">
-              {isListening && (
+            {/* Bottom Swipeable Quick Row + Input + Receipt Camera + Mic Bar */}
+            <div className="border-t border-slate-200 bg-slate-50/70 px-3.5 pt-2.5 pb-3.5 sm:px-5 dark:border-slate-800 dark:bg-slate-950/50">
+              {!showHelp && !isAnalyzingAI && !preview && chatMessages.length === 0 && liveVoiceStatus === 'idle' && (
+                <div className="no-scrollbar -mx-1 mb-2.5 flex touch-pan-x items-center gap-1.5 overflow-x-auto px-1">
+                  {isOnline && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteSmsAction()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-50/70 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-[#14532d] transition-colors hover:bg-emerald-100/80 active:scale-[0.98] dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                    >
+                      <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-[#16845B] dark:text-emerald-400" />
+                      <span>{assistantT.assistant.pasteSmsBtn}</span>
+                    </button>
+                  )}
+                  {(isOnline
+                    ? [
+                        assistantT.assistant.exChatTips,
+                        assistantT.assistant.exTx1,
+                        assistantT.assistant.exDeposit,
+                        assistantT.assistant.exChatApp,
+                        assistantT.assistant.exCalc2,
+                      ]
+                    : [
+                        assistantT.assistant.exTx1,
+                        assistantT.assistant.exDeposit,
+                        assistantT.assistant.exMemo1,
+                        assistantT.assistant.exCalc2,
+                      ]
+                  ).map((ex) => (
+                    <button
+                      key={ex}
+                      type="button"
+                      onClick={() => triggerExample(ex)}
+                      className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-[#102A43] transition-colors hover:border-[#16845B] hover:bg-emerald-50/40 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-500"
+                    >
+                      {ex}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImagePicked}
+                className="hidden"
+              />
+
+              {attachedImage && !scanningImageUrl && (
+                <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-white px-2.5 py-1.5 dark:border-emerald-500/30 dark:bg-slate-900">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <img
+                      src={attachedImage.previewUrl}
+                      alt={assistantT.assistant.imageAttachedLabel}
+                      className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 object-cover dark:border-slate-700"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-[#102A43] dark:text-slate-100">
+                        {assistantT.assistant.imageAttachedLabel}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {attachedImage.fileName}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={assistantT.assistant.removeImageAria}
+                    onClick={() => setAttachedImage(null)}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+
+              {liveVoiceStatus !== 'idle' && (
+                <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-50/85 px-3 py-2 dark:border-emerald-500/30 dark:bg-emerald-950/40">
+                  <div className="flex min-w-0 items-center gap-2 text-xs font-bold text-[#14532d] dark:text-emerald-300">
+                    {liveVoiceStatus === 'connecting' ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#16845B] dark:text-emerald-400" />
+                    ) : liveVoiceStatus === 'speaking' ? (
+                      <Volume2 className="h-3.5 w-3.5 shrink-0 animate-pulse text-[#16845B] dark:text-emerald-400" />
+                    ) : (
+                      <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+                    )}
+                    <span className="truncate">
+                      {liveVoiceStatus === 'connecting'
+                        ? assistantT.assistant.liveConnecting
+                        : liveVoiceStatus === 'speaking'
+                        ? assistantT.assistant.liveSpeaking
+                        : assistantT.assistant.liveListening}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={stopLiveVoice}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                  >
+                    <PhoneOff className="h-3 w-3" />
+                    <span>{assistantT.assistant.liveEndBtn}</span>
+                  </button>
+                </div>
+              )}
+
+              {(isListening || isRecordingAudio) && liveVoiceStatus === 'idle' && (
                 <p className="mb-2 text-xs font-semibold text-[#16845B] dark:text-emerald-400">
-                  {assistantT.assistant.listening}
+                  {isRecordingAudio
+                    ? assistantT.assistant.voiceRecordingAi
+                    : assistantT.assistant.listening}
+                </p>
+              )}
+              {statusNote && (
+                <p className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {statusNote}
                 </p>
               )}
               {voiceError && (
@@ -1325,43 +2645,94 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  runCommand(inputText);
+                  void runCommand(inputText);
                 }}
-                className="flex items-center gap-2"
+                className="flex items-end gap-2"
               >
-                <input
+                <button
+                  type="button"
+                  disabled={isAnalyzingAI}
+                  onClick={() => {
+                    if (!isOnline) {
+                      setVoiceError(assistantT.assistant.imageOfflineHint);
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
+                  aria-label={assistantT.assistant.attachImageAria}
+                  title={
+                    isOnline
+                      ? assistantT.assistant.attachImageAria
+                      : assistantT.assistant.imageOfflineHint
+                  }
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                    isOnline
+                      ? 'border-slate-200 bg-white text-[#16845B] hover:border-[#16845B] hover:bg-emerald-50/60 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-400 dark:hover:border-emerald-500'
+                      : 'border-slate-200 bg-slate-100 text-slate-400 opacity-60 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-600'
+                  }`}
+                >
+                  <Camera className="h-4.5 w-4.5" />
+                </button>
+
+                <textarea
                   ref={inputRef}
-                  type="text"
+                  rows={1}
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder={assistantT.assistant.inputPlaceholder}
-                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      if (inputText.trim() || attachedImage) {
+                        void runCommand(inputText);
+                      }
+                    }
+                  }}
+                  placeholder={
+                    isOnline
+                      ? assistantT.assistant.smsPastePlaceholder
+                      : assistantT.assistant.inputPlaceholder
+                  }
+                  className={`max-h-[120px] min-h-[40px] min-w-0 flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-snug text-[#102A43] focus:border-[#16845B] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${
+                    inputText.includes('\n') || inputText.length > 60
+                      ? 'overflow-y-auto'
+                      : 'overflow-y-hidden'
+                  }`}
                 />
 
-                {inputText.trim() && (
+                {(inputText.trim() || attachedImage) && (
                   <button
                     type="submit"
+                    disabled={isAnalyzingAI}
                     aria-label={assistantT.assistant.runBtn}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#102A43] text-white transition-colors hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#102A43] text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-700 dark:hover:bg-slate-600"
                   >
                     <Send className="h-4 w-4" />
                   </button>
                 )}
 
-                {speechSupported && (
+                {voiceAvailable && (
                   <button
                     type="button"
+                    disabled={isAnalyzingAI && liveVoiceStatus === 'idle'}
                     onClick={startListening}
                     aria-label={
-                      isListening ? assistantT.txForm.voiceStopBtn : assistantT.txForm.voiceStartBtn
+                      liveVoiceStatus !== 'idle'
+                        ? assistantT.assistant.liveMicAriaStop
+                        : isListening || isRecordingAudio
+                        ? assistantT.txForm.voiceStopBtn
+                        : isOnline && liveVoiceSupported
+                        ? assistantT.assistant.liveMicAriaStart
+                        : assistantT.txForm.voiceStartBtn
                     }
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white transition-colors ${
-                      isListening
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white transition-colors disabled:opacity-50 ${
+                      liveVoiceStatus !== 'idle' || isListening || isRecordingAudio
                         ? 'bg-rose-600 hover:bg-rose-700'
                         : 'bg-[#16845B] hover:bg-[#126B4A]'
                     }`}
                   >
-                    {isListening ? (
+                    {liveVoiceStatus !== 'idle' ? (
+                      <PhoneOff className="h-4 w-4" />
+                    ) : isListening || isRecordingAudio ? (
                       <Square className="h-4 w-4 fill-current" />
                     ) : (
                       <Mic className="h-4 w-4" />

@@ -22,6 +22,7 @@ interface SwipeableTransactionProps {
   onInspectDebt?: (tx: Transaction) => void;
   isSwipeBlocked?: () => boolean;
   hideBalances?: boolean;
+  isHighlighted?: boolean;
 }
 
 export const SwipeableTransaction: React.FC<SwipeableTransactionProps> = ({
@@ -36,6 +37,7 @@ export const SwipeableTransaction: React.FC<SwipeableTransactionProps> = ({
   onInspectDebt,
   isSwipeBlocked,
   hideBalances = false,
+  isHighlighted = false,
 }) => {
   const { t } = useTranslation();
   const pressTimerRef = useRef<number | null>(null);
@@ -212,7 +214,14 @@ export const SwipeableTransaction: React.FC<SwipeableTransactionProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800">
+    <div
+      id={`tx-row-${tx.id}`}
+      className={`relative scroll-mt-24 overflow-hidden rounded-2xl border shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-500 ${
+        isHighlighted
+          ? 'border-[#16845B] bg-emerald-50/45 ring-2 ring-[#16845B]/45 dark:border-emerald-400 dark:bg-emerald-950/35 dark:ring-emerald-400/40'
+          : 'border-slate-200/95 dark:border-slate-800'
+      }`}
+    >
       {/* Revealed action tray (slide style) */}
       <div
         className={`absolute inset-y-0 right-0 flex ${trayWidthClass} bg-slate-100 dark:bg-slate-800`}

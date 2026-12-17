@@ -176,6 +176,10 @@ export interface BudgetRuleConfig {
   categoryBuckets?: Record<string, BudgetRuleBucket>;
 }
 
+export type VisibleGridsConfig = Record<GridKey, boolean> & {
+  floatingAssistant?: boolean;
+};
+
 export interface WorkspaceSettings {
   wallets: string[];
   savingsList: string[];
@@ -188,7 +192,7 @@ export interface WorkspaceSettings {
   themeMode: ThemeMode;
   language?: AppLanguage;
   gridOrder: GridKey[];
-  visibleGrids: Record<GridKey, boolean>;
+  visibleGrids: VisibleGridsConfig;
 }
 
 export interface ToastMessage {

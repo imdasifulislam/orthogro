@@ -676,6 +676,7 @@ interface HomeDashboardProps {
   onStartAddingExpense?: (category?: string) => void;
   onAddAccount?: (type: 'wallet' | 'savings') => void;
   isReadOnly?: boolean;
+  focusTransactionRequest?: { id: string; rawDate: string; seq: number } | null;
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
@@ -710,9 +711,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onStartAddingExpense,
   onAddAccount,
   isReadOnly = false,
+  focusTransactionRequest = null,
 }) => {
   const { lang, t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
   const [openTxId, setOpenTxId] = useState<string | null>(null);
   const [pieView, setPieView] = useState<'expense' | 'income'>('expense');
   const [pieLegendExpanded, setPieLegendExpanded] = useState(false);
@@ -1076,6 +1079,52 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   // Shared period filter across Income-Expense, Category Pie Chart & Recent Transactions
   const sharedActivityFilter = filters.incExp;
+
+  useEffect(() => {
+    if (!focusTransactionRequest) return;
+    const { id, rawDate } = focusTransactionRequest;
+    setSearchQuery('');
+    if (rawDate) {
+      const txDate = parseLocalDate(rawDate);
+      const now = new Date();
+      if (sharedActivityFilter === 'monthly') {
+        const monthOffset =
+          (txDate.getFullYear() - now.getFullYear()) * 12 + (txDate.getMonth() - now.getMonth());
+        setPeriodMonthOffset(monthOffset);
+      } else if (sharedActivityFilter === 'yearly') {
+        setPeriodYearOffset(txDate.getFullYear() - now.getFullYear());
+      }
+    }
+    setHighlightedTxId(id);
+
+    let attempts = 0;
+    let retryTimer: number | null = null;
+    const tryScroll = () => {
+      const targetEl = document.getElementById(`tx-row-${id}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      attempts += 1;
+      if (attempts < 14) {
+        retryTimer = window.setTimeout(tryScroll, 80);
+      } else {
+        document
+          .getElementById('recent-transactions-section')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
+    retryTimer = window.setTimeout(tryScroll, 90);
+
+    const clearHighlightTimer = window.setTimeout(() => {
+      setHighlightedTxId((prev) => (prev === id ? null : prev));
+    }, 2800);
+
+    return () => {
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.clearTimeout(clearHighlightTimer);
+    };
+  }, [focusTransactionRequest]);
 
   const primaryFilterCard: 'incExp' | 'categoryPieChart' | 'transactions' = visibleGrids.incExp
     ? 'incExp'
@@ -3350,6 +3399,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         onResolveDebt={onResolveDebt}
                         onInspectDebt={onInspectDebt}
                         isSwipeBlocked={() => didTxSwipeRef.current}
+                        isHighlighted={highlightedTxId === tx.id}
                       />
                     ))}
                   </div>
