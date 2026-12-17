@@ -1593,6 +1593,7 @@ const en = {
     txAddedSingleChat: 'Transaction added! Taking you to it on Home...',
     txAddedMultiChat: '{count} transactions added! Taking you to them on Home...',
     liveSessionTimeoutNote: 'Live voice session reached the 3-minute limit. Tap mic to start again.',
+    localFallbackNote: 'Cloud AI unreachable — handled with built-in assistant.',
   },
   notifications: {
     modalTitle: 'Notifications',
@@ -3306,6 +3307,7 @@ const bn: typeof en = {
     txAddedSingleChat: 'ট্রানজেকশন এড করা হয়েছে! হোম স্ক্রিনে নিয়ে যাচ্ছি...',
     txAddedMultiChat: '{count}টি ট্রানজেকশন এড করা হয়েছে! হোম স্ক্রিনে নিয়ে যাচ্ছি...',
     liveSessionTimeoutNote: 'লাইভ ভয়েস সেশন সর্বোচ্চ ৩ মিনিটের সীমায় পৌঁছেছে। আবার কথা বলতে মাইকে ট্যাপ করুন।',
+    localFallbackNote: 'ক্লাউড AI সার্ভারে সংযোগ না থাকায় লোকাল অ্যাসিস্ট্যান্টে চালানো হয়েছে।',
   },
   notifications: {
     modalTitle: 'নোটিফিকেশন',

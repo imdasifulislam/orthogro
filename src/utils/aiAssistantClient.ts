@@ -29,7 +29,8 @@ export type AIAssistantResult =
   | { kind: 'calculation'; calc: AssistantCalculationResult; transcript?: string }
   | { kind: 'chat'; chat: AssistantChatReply; transcript?: string }
   | { kind: 'unknown'; replyMessage?: string; transcript?: string }
-  | { kind: 'api_error'; message: string }
+  | { kind: 'api_error'; message: string; code?: string }
+  | { kind: 'api_unavailable'; message: string }
   | { kind: 'network_offline' };
 
 export interface PreparedImagePayload {
@@ -229,13 +230,27 @@ export async function parseWithAIAssistant(params: {
         params.lang === 'bn'
           ? 'AI বিশ্লেষণ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
           : 'AI could not process this request. Please try again.';
-      try {
-        const errData = (await response.json()) as { error?: string };
-        if (errData?.error) errMsg = errData.error;
-      } catch {
-        // Ignore non-JSON error body
+      let errCode = '';
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        try {
+          const errData = (await response.json()) as { error?: string; code?: string };
+          if (errData?.error) errMsg = errData.error;
+          if (typeof errData?.code === 'string') errCode = errData.code;
+        } catch {
+          // Ignore malformed JSON error body
+        }
       }
-      return { kind: 'api_error', message: errMsg };
+
+      if (
+        response.status === 404 ||
+        response.status === 405 ||
+        (!errCode && !contentType.includes('application/json'))
+      ) {
+        return { kind: 'api_unavailable', message: errMsg };
+      }
+
+      return { kind: 'api_error', message: errMsg, code: errCode || undefined };
     }
 
     const data = (await response.json()) as {
