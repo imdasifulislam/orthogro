@@ -18,6 +18,7 @@ export interface LiveVoiceClientCallbacks {
   onConfirmSave: () => void;
   onError: (message: string) => void;
   onEnded: (reason?: string) => void;
+  onUnavailable?: () => void;
 }
 
 const INPUT_SAMPLE_RATE = 16000;
@@ -93,6 +94,7 @@ export class LiveVoiceClient {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private activeSources = new Set<AudioBufferSourceNode>();
   private nextPlayTime = 0;
+  private hasOpened = false;
   private isReady = false;
   private isStopped = false;
   private status: LiveVoiceStatus = 'idle';
@@ -171,6 +173,7 @@ export class LiveVoiceClient {
     context: Record<string, unknown>;
   }): Promise<void> {
     this.isStopped = false;
+    this.hasOpened = false;
     this.isReady = false;
     this.setStatus('connecting');
 
@@ -278,6 +281,7 @@ export class LiveVoiceClient {
         ws.close();
         return;
       }
+      this.hasOpened = true;
       ws.send(
         JSON.stringify({
           type: 'init',
@@ -333,7 +337,12 @@ export class LiveVoiceClient {
 
     ws.onerror = () => {
       if (this.isStopped) return;
+      const failedBeforeOpen = !this.hasOpened;
       this.disconnect();
+      if (failedBeforeOpen && this.callbacks.onUnavailable) {
+        this.callbacks.onUnavailable();
+        return;
+      }
       this.callbacks.onError(
         params.lang === 'bn'
           ? 'লাইভ ভয়েস সার্ভারে সংযোগ হয়নি।'
@@ -343,7 +352,12 @@ export class LiveVoiceClient {
 
     ws.onclose = () => {
       if (!this.isStopped) {
+        const failedBeforeOpen = !this.hasOpened;
         this.disconnect();
+        if (failedBeforeOpen && this.callbacks.onUnavailable) {
+          this.callbacks.onUnavailable();
+          return;
+        }
         this.callbacks.onEnded();
       }
     };

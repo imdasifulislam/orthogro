@@ -111,6 +111,38 @@ function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
 const AI_FAB_POS_STORAGE_KEY = 'orthogro_ai_fab_pos_v1';
 const AI_FAB_SIZE = 52;
 const AI_FAB_MARGIN = 12;
+const FALLBACK_VOICE_MAX_MS = 180_000; // 3 minutes
+
+function cancelBrowserSpeech() {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore synthesis cancel errors
+  }
+}
+
+function pickBestSpeechVoice(lang: AppLanguage): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  try {
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices.length) return null;
+    if (lang === 'bn') {
+      return (
+        voices.find((v) => v.lang.toLowerCase().startsWith('bn-bd')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('bn')) ||
+        null
+      );
+    }
+    return (
+      voices.find((v) => v.lang.toLowerCase() === 'en-us') ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('en')) ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
 
 interface AiFabRatioPos {
   xRatio: number;
@@ -368,6 +400,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   const liveSaveTrackingRef = useRef(false);
   const liveSaveSawSpeakingRef = useRef(false);
   const liveSaveSawTurnCompleteRef = useRef(false);
+  const fallbackVoiceActiveRef = useRef(false);
+  const fallbackVoiceTimerRef = useRef<number | null>(null);
+  const fallbackSpeechWatchdogRef = useRef<number | null>(null);
+  const startFallbackListenRef = useRef<() => void>(() => {});
 
   const scheduleFabFade = () => {
     if (typeof window === 'undefined') return;
@@ -507,7 +543,21 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     setScanningImageUrl(null);
   };
 
+  const stopFallbackVoice = () => {
+    fallbackVoiceActiveRef.current = false;
+    if (fallbackVoiceTimerRef.current !== null) {
+      window.clearTimeout(fallbackVoiceTimerRef.current);
+      fallbackVoiceTimerRef.current = null;
+    }
+    if (fallbackSpeechWatchdogRef.current !== null) {
+      window.clearTimeout(fallbackSpeechWatchdogRef.current);
+      fallbackSpeechWatchdogRef.current = null;
+    }
+    cancelBrowserSpeech();
+  };
+
   const stopLiveVoice = () => {
+    stopFallbackVoice();
     if (liveVoiceRef.current) {
       liveVoiceRef.current.disconnect();
       liveVoiceRef.current = null;
@@ -519,6 +569,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
   useEffect(() => {
     return () => {
+      stopFallbackVoice();
       if (liveVoiceRef.current) {
         liveVoiceRef.current.disconnect();
         liveVoiceRef.current = null;
@@ -659,6 +710,72 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     setIsOpen(false);
   };
 
+  const speakFallbackTurn = (
+    text: string,
+    speakLang: AppLanguage,
+    options?: { resumeListen?: boolean; onDone?: () => void }
+  ) => {
+    const clean = text.trim();
+    if (fallbackSpeechWatchdogRef.current !== null) {
+      window.clearTimeout(fallbackSpeechWatchdogRef.current);
+      fallbackSpeechWatchdogRef.current = null;
+    }
+    cancelBrowserSpeech();
+
+    const finish = () => {
+      if (fallbackSpeechWatchdogRef.current !== null) {
+        window.clearTimeout(fallbackSpeechWatchdogRef.current);
+        fallbackSpeechWatchdogRef.current = null;
+      }
+      if (options?.onDone) {
+        options.onDone();
+        return;
+      }
+      if (fallbackVoiceActiveRef.current) {
+        setLiveVoiceStatus('listening');
+        if (options?.resumeListen) {
+          startFallbackListenRef.current();
+        }
+      } else {
+        setLiveVoiceStatus('idle');
+      }
+    };
+
+    if (
+      !clean ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
+      finish();
+      return;
+    }
+
+    setLiveVoiceStatus('speaking');
+    let settled = false;
+    const settleOnce = () => {
+      if (settled) return;
+      settled = true;
+      finish();
+    };
+
+    try {
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = speakLang === 'bn' ? 'bn-BD' : 'en-US';
+      const voice = pickBestSpeechVoice(speakLang);
+      if (voice) utter.voice = voice;
+      utter.rate = 1.02;
+      utter.onend = settleOnce;
+      utter.onerror = settleOnce;
+
+      const maxWait = Math.min(18_000, Math.max(2500, clean.length * 95));
+      fallbackSpeechWatchdogRef.current = window.setTimeout(settleOnce, maxWait);
+      window.speechSynthesis.speak(utter);
+    } catch {
+      settleOnce();
+    }
+  };
+
   const runOfflineCommand = (cleaned: string, effectiveLang: AppLanguage) => {
     const effectiveT = getTranslations(effectiveLang);
     const intent = interpretAssistantCommand(cleaned, {
@@ -675,7 +792,28 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       currency,
       t: effectiveT,
     });
+    if (intent.kind === 'chat') {
+      setPreview(null);
+      setInputText('');
+      setChatMessages((prev) => {
+        const last = prev[prev.length - 1];
+        const hasSameUser = last?.role === 'user' && last.text === cleaned;
+        return [
+          ...prev,
+          ...(hasSameUser ? [] : [{ id: `u_${Date.now()}`, role: 'user' as const, text: cleaned }]),
+          {
+            id: `a_${Date.now() + 1}`,
+            role: 'assistant' as const,
+            title: intent.chat.title,
+            text: intent.chat.reply,
+            followUps: intent.chat.followUps,
+          },
+        ];
+      });
+      return intent;
+    }
     setPreview(intent);
+    return intent;
   };
 
   const runCommand = async (
@@ -783,8 +921,37 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         return;
       }
 
+      if (result.kind === 'api_unavailable') {
+        if (cleaned) {
+          setStatusNote(effectiveT.assistant.localFallbackNote);
+          const intent = runOfflineCommand(cleaned, effectiveLang);
+          if (fallbackVoiceActiveRef.current) {
+            if (intent.kind === 'chat') {
+              speakFallbackTurn(intent.chat.reply, effectiveLang, { resumeListen: true });
+            } else if (intent.kind === 'transaction' || intent.kind === 'memo' || intent.kind === 'note') {
+              speakFallbackTurn(
+                effectiveLang === 'bn'
+                  ? 'প্রিভিউ কার্ড তৈরি হয়েছে। যাচাই করে সেভ করুন।'
+                  : 'Preview card is ready. Please check and tap save.',
+                effectiveLang,
+                { resumeListen: false }
+              );
+            } else if (intent.kind === 'calculation') {
+              speakFallbackTurn(intent.calc.answerText, effectiveLang, { resumeListen: true });
+            }
+          }
+        } else {
+          setVoiceError(result.message);
+        }
+        return;
+      }
+
       if (result.kind === 'api_error') {
         setVoiceError(result.message);
+        if (fallbackVoiceActiveRef.current) {
+          stopFallbackVoice();
+          setLiveVoiceStatus('idle');
+        }
         return;
       }
 
@@ -822,16 +989,34 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             followUps: result.chat.followUps,
           },
         ]);
+        if (fallbackVoiceActiveRef.current) {
+          speakFallbackTurn(result.chat.reply, effectiveLang, { resumeListen: true });
+        }
       } else if (result.kind === 'transaction') {
         setPreview({ kind: 'transaction', drafts: result.drafts });
+        if (fallbackVoiceActiveRef.current) {
+          speakFallbackTurn(
+            effectiveLang === 'bn'
+              ? 'প্রিভিউ কার্ড তৈরি হয়েছে। যাচাই করে সেভ বাটনে ট্যাপ করুন।'
+              : 'Your preview card is ready on screen. Review it and tap save.',
+            effectiveLang,
+            { resumeListen: false }
+          );
+        }
       } else if (result.kind === 'memo') {
         setPreview({ kind: 'memo', memo: result.memo });
       } else if (result.kind === 'note') {
         setPreview({ kind: 'note', note: result.note });
       } else if (result.kind === 'calculation') {
         setPreview({ kind: 'calculation', calc: result.calc });
+        if (fallbackVoiceActiveRef.current) {
+          speakFallbackTurn(result.calc.answerText, effectiveLang, { resumeListen: true });
+        }
       } else {
         setPreview({ kind: 'unknown', replyMessage: result.replyMessage });
+        if (fallbackVoiceActiveRef.current && result.replyMessage) {
+          speakFallbackTurn(result.replyMessage, effectiveLang, { resumeListen: true });
+        }
       }
     } finally {
       if (aiAbortRef.current === controller) {
@@ -943,6 +1128,31 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         setLiveVoiceStatus('idle');
         setVoiceError(msg);
       },
+      onUnavailable: () => {
+        // WebSocket /api/live-voice unavailable on host (e.g. Vercel serverless):
+        // seamlessly switch to turn-based interactive voice mode!
+        liveVoiceRef.current = null;
+        fallbackVoiceActiveRef.current = true;
+        if (fallbackVoiceTimerRef.current !== null) {
+          window.clearTimeout(fallbackVoiceTimerRef.current);
+        }
+        fallbackVoiceTimerRef.current = window.setTimeout(() => {
+          if (!fallbackVoiceActiveRef.current) return;
+          stopListening(true);
+          setStatusNote(getTranslations(assistantLang).assistant.liveSessionTimeoutNote);
+        }, FALLBACK_VOICE_MAX_MS);
+
+        const greetingText =
+          assistantLang === 'bn'
+            ? 'হ্যালো! আমি আপনার অর্থগ্রো অ্যাসিস্ট্যান্ট। আজ আপনার হিসাব ও অর্থ ব্যবস্থাপনায় কীভাবে সাহায্য করতে পারি?'
+            : "Hello! I'm your OrthoGro assistant. How can I help you manage your finances today?";
+
+        setChatMessages((prev) => [
+          ...prev,
+          { id: `va_greet_${Date.now()}`, role: 'assistant', text: greetingText },
+        ]);
+        speakFallbackTurn(greetingText, assistantLang, { resumeListen: true });
+      },
       onEnded: (reason) => {
         liveVoiceRef.current = null;
         activeVoiceUserMsgIdRef.current = null;
@@ -1032,29 +1242,16 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     }
   };
 
-  const startListening = () => {
-    if (liveVoiceStatus !== 'idle' || isListening || isRecordingAudio) {
-      stopListening(false);
-      return;
-    }
-
-    const currentlyOnline = typeof navigator === 'undefined' ? isOnline : navigator.onLine;
-    setIsOnline(currentlyOnline);
-
-    // Online mode -> Real-Time Interactive Gemini Live two-way voice!
-    if (currentlyOnline && liveVoiceSupported) {
-      void startLiveVoiceSession();
-      return;
-    }
-
-    // Offline (or unsupported Web Audio) -> Local SpeechRecognition / audio fallback
+  const startSpeechRecognitionTurn = () => {
     setVoiceError(null);
     const SpeechRecCtor = getSpeechRecognitionCtor();
 
     if (!SpeechRecCtor) {
-      if (currentlyOnline && mediaRecorderSupported) {
+      if (isOnline && mediaRecorderSupported) {
         void startAudioRecordingForAI();
       } else {
+        stopFallbackVoice();
+        setLiveVoiceStatus('idle');
         setVoiceError(getTranslations(assistantLang).assistant.voiceUnsupported);
       }
       return;
@@ -1066,6 +1263,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     recognition.continuous = false;
     recognition.maxAlternatives = 1;
 
+    let gotFinalResult = false;
     recognition.onstart = () => {
       setIsListening(true);
     };
@@ -1085,6 +1283,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       const trimmed = fullText.trim();
       setInputText(trimmed);
       if (hasFinal && trimmed) {
+        gotFinalResult = true;
         void runCommandRef.current(trimmed);
       }
     };
@@ -1093,16 +1292,23 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       setIsListening(false);
       const voiceA = getTranslations(assistantLang).assistant;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        stopFallbackVoice();
+        setLiveVoiceStatus('idle');
         setVoiceError(voiceA.voicePermissionDenied);
       } else if (event.error === 'no-speech') {
-        setVoiceError(voiceA.voiceNoSpeech);
+        if (!fallbackVoiceActiveRef.current) {
+          setVoiceError(voiceA.voiceNoSpeech);
+        }
       } else if (
-        currentlyOnline &&
+        isOnline &&
         mediaRecorderSupported &&
         (event.error === 'network' || event.error === 'audio-capture' || event.error === 'language-not-supported')
       ) {
+        gotFinalResult = true;
         void startAudioRecordingForAI();
       } else if (event.error !== 'aborted') {
+        stopFallbackVoice();
+        setLiveVoiceStatus('idle');
         setVoiceError(voiceA.voiceError);
       }
     };
@@ -1110,6 +1316,10 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     recognition.onend = () => {
       setIsListening(false);
       recognitionRef.current = null;
+      if (fallbackVoiceActiveRef.current && !gotFinalResult) {
+        stopFallbackVoice();
+        setLiveVoiceStatus('idle');
+      }
     };
 
     recognitionRef.current = recognition;
@@ -1117,12 +1327,34 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       recognition.start();
     } catch {
       setIsListening(false);
-      if (currentlyOnline && mediaRecorderSupported) {
+      if (isOnline && mediaRecorderSupported) {
         void startAudioRecordingForAI();
       } else {
+        stopFallbackVoice();
+        setLiveVoiceStatus('idle');
         setVoiceError(getTranslations(assistantLang).assistant.voiceError);
       }
     }
+  };
+
+  startFallbackListenRef.current = startSpeechRecognitionTurn;
+
+  const startListening = () => {
+    if (liveVoiceStatus !== 'idle' || fallbackVoiceActiveRef.current || isListening || isRecordingAudio) {
+      stopListening(false);
+      return;
+    }
+
+    const currentlyOnline = typeof navigator === 'undefined' ? isOnline : navigator.onLine;
+    setIsOnline(currentlyOnline);
+
+    // Online mode -> Real-Time Interactive Gemini Live two-way voice (auto-falls back if WS blocked)!
+    if (currentlyOnline && liveVoiceSupported) {
+      void startLiveVoiceSession();
+      return;
+    }
+
+    startSpeechRecognitionTurn();
   };
 
   const handleImagePicked = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1195,6 +1427,8 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       setPreview(null);
       setInputText('');
 
+      const isFallbackVoice = fallbackVoiceActiveRef.current;
+
       if (isVoiceLive && liveClient) {
         pendingPostSaveNavRef.current = 'recent_transactions';
         if (!fromVoiceTool) {
@@ -1219,6 +1453,27 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
             finishPendingPostSaveNavigation();
           }, 6500);
         }
+      } else if (isFallbackVoice) {
+        const addedMsg =
+          draftsToSave.length > 1
+            ? assistantT.assistant.txAddedMultiChat.replace('{count}', String(draftsToSave.length))
+            : assistantT.assistant.txAddedSingleChat;
+        const spokenConfirm =
+          assistantLang === 'bn' ? 'ট্রানজেকশন এড করা হয়েছে।' : 'Transaction has been added.';
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `saved_${Date.now()}`,
+            role: 'assistant',
+            text: addedMsg,
+          },
+        ]);
+        pendingPostSaveNavRef.current = 'recent_transactions';
+        speakFallbackTurn(spokenConfirm, assistantLang, {
+          onDone: () => {
+            finishPendingPostSaveNavigation();
+          },
+        });
       } else {
         const addedMsg =
           draftsToSave.length > 1

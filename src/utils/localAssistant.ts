@@ -42,6 +42,7 @@ export type AssistantIntent =
   | { kind: 'memo'; memo: AssistantMemoDraft }
   | { kind: 'note'; note: AssistantNoteDraft }
   | { kind: 'calculation'; calc: AssistantCalculationResult }
+  | { kind: 'chat'; chat: { title?: string; reply: string; followUps?: string[] } }
   | { kind: 'unknown' };
 
 export interface AssistantContext {
@@ -582,6 +583,38 @@ export function interpretAssistantCommand(
 
   if (txParsed.drafts.length > 0 && txParsed.matchedFieldsCount > 0) {
     return { kind: 'transaction', drafts: txParsed.drafts };
+  }
+
+  // 6. Friendly greeting / quick-help reply when offline or API unavailable
+  const greetingPattern =
+    /^(?:hi+|hello+|hey+|assalamu\s*alaikum|salam|namaskar|হাই|হ্যালো|সালাম|কেমন\s*আছো?)[!.,?\s]*$/i;
+  if (greetingPattern.test(cleaned)) {
+    return {
+      kind: 'chat',
+      chat: {
+        reply:
+          ctx.lang === 'bn'
+            ? 'হ্যালো! আমি অর্থগ্রো অ্যাসিস্ট্যান্ট। যেমন লিখতে বা বলতে পারেন: "আজ খাবারে ২৫০ টাকা খরচ করেছি, ক্যাশ থেকে" অথবা "মোট ব্যালেন্স কত?"'
+            : 'Hello! I am your OrthoGro assistant. Try saying or typing an entry like "Spent 250 on Food from Cash" or ask "What is my balance?".',
+        followUps:
+          ctx.lang === 'bn'
+            ? ['মোট ব্যালেন্স কত?', 'আজ খাবারে ১০০ টাকা খরচ']
+            : ['What is my balance?', 'Spent 100 on Food from Cash'],
+      },
+    };
+  }
+
+  if (/(?:how\s+does\s+orthogro\s+work|help|কিভাবে\s*কাজ|সাহায্য)/i.test(cleaned)) {
+    return {
+      kind: 'chat',
+      chat: {
+        title: ctx.lang === 'bn' ? 'অর্থগ্রো ব্যবহার নির্দেশিকা' : 'How OrthoGro Works',
+        reply:
+          ctx.lang === 'bn'
+            ? '- হোম ড্যাশবোর্ডে নিট সম্পদ, ওয়ালেট, বাজেট ও লেনদেন দেখুন।\n- (+) বাটন বা অ্যাসিস্ট্যান্ট দিয়ে খরচ, আয়, ট্রান্সফার, ধার ও বাজার মেমো লিখুন।\n- সেটিংস থেকে ওয়ালেট, বাজেট ও পরিবার শেয়ারিং সেট করুন।'
+            : '- Home shows your net worth, wallets, budgets, and recent transactions.\n- Use (+) or Assistant to log expenses, income, transfers, loans, or bazar memos.\n- Customize wallets, budgets, and partner sharing anytime in Settings.',
+      },
+    };
   }
 
   return { kind: 'unknown' };
