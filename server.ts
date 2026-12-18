@@ -38,7 +38,7 @@ async function startServer() {
   app.use(express.json({ limit: '14mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, aiConfigured: Boolean(getGeminiApiKey()) });
+    res.json({ ok: true, aiConfigured: Boolean(getGeminiApiKey()), liveVoice: true });
   });
 
   app.post('/api/assistant/parse', async (req, res) => {
@@ -137,6 +137,7 @@ async function startServer() {
 
     let liveSession: Session | null = null;
     let isInitialized = false;
+    let readySent = false;
     let isClosed = false;
     let initTimer: NodeJS.Timeout | null = null;
     let maxSessionTimer: NodeJS.Timeout | null = null;
@@ -402,8 +403,19 @@ REAL-TIME INTERACTIVE SLOT-FILLING RULES:
               },
               onclose: () => {
                 if (!isClosed) {
-                  sendToClient({ type: 'session_ended', reason: 'closed' });
-                  clientWs.close(1000, 'Live closed');
+                  if (!readySent) {
+                    sendToClient({
+                      type: 'error',
+                      message:
+                        lang === 'bn'
+                          ? 'লাইভ ভয়েস চালু করা যায়নি। আবার চেষ্টা করুন।'
+                          : 'Could not start live voice session. Please try again.',
+                    });
+                    clientWs.close(1011, 'Gemini live unavailable');
+                  } else {
+                    sendToClient({ type: 'session_ended', reason: 'closed' });
+                    clientWs.close(1000, 'Live closed');
+                  }
                   cleanup();
                 }
               },
@@ -417,6 +429,7 @@ REAL-TIME INTERACTIVE SLOT-FILLING RULES:
             }
             liveSession = null;
           } else {
+            readySent = true;
             sendToClient({ type: 'ready' });
             const greetingText =
               lang === 'bn'

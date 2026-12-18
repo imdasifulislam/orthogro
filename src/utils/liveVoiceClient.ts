@@ -177,6 +177,139 @@ export class LiveVoiceClient {
     this.isReady = false;
     this.setStatus('connecting');
 
+    // Open WebSocket immediately in parallel with audio/mic setup so server/Gemini handshake doesn't wait!
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}/api/live-voice`;
+    const ws = new WebSocket(wsUrl);
+    this.ws = ws;
+
+    let audioSetupComplete = false;
+    let serverReady = false;
+    let handshakeWatchdog: number | null = window.setTimeout(() => {
+      handshakeWatchdog = null;
+      if (this.isStopped || this.isReady) return;
+      const failedBeforeOpen = !this.hasOpened;
+      this.disconnect();
+      if (failedBeforeOpen && this.callbacks.onUnavailable) {
+        this.callbacks.onUnavailable();
+      } else {
+        this.callbacks.onError(
+          params.lang === 'bn'
+            ? 'লাইভ ভয়েস সংযোগে সময় বেশি লাগছে। আবার চেষ্টা করুন।'
+            : 'Live voice connection timed out. Please try again.'
+        );
+      }
+    }, 5500);
+
+    const clearHandshakeWatchdog = () => {
+      if (handshakeWatchdog !== null) {
+        window.clearTimeout(handshakeWatchdog);
+        handshakeWatchdog = null;
+      }
+    };
+
+    const maybeMarkReady = () => {
+      if (this.isStopped || this.isReady || !serverReady || !audioSetupComplete) {
+        return;
+      }
+      clearHandshakeWatchdog();
+      this.isReady = true;
+      if (this.activeSources.size === 0) {
+        this.setStatus('listening');
+      }
+    };
+
+    ws.onopen = () => {
+      if (this.isStopped) {
+        clearHandshakeWatchdog();
+        ws.close();
+        return;
+      }
+      this.hasOpened = true;
+      ws.send(
+        JSON.stringify({
+          type: 'init',
+          lang: params.lang,
+          todayISO: getTodayISO(),
+          context: params.context,
+        })
+      );
+    };
+
+    ws.onmessage = (event) => {
+      if (this.isStopped) return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = typeof msg.type === 'string' ? msg.type : '';
+      if (type === 'ready') {
+        serverReady = true;
+        maybeMarkReady();
+      } else if (type === 'audio' && typeof msg.data === 'string') {
+        this.enqueueOutputAudio(msg.data);
+      } else if (type === 'interrupted') {
+        this.stopQueuedPlayback();
+      } else if (type === 'input_transcript' && typeof msg.text === 'string') {
+        this.callbacks.onInputTranscript(msg.text);
+      } else if (type === 'output_transcript' && typeof msg.text === 'string') {
+        this.callbacks.onOutputTranscript(msg.text);
+      } else if (type === 'turn_complete') {
+        this.callbacks.onTurnComplete();
+      } else if (type === 'preview' && msg.preview && typeof msg.preview === 'object') {
+        this.callbacks.onPreview(msg.preview as LivePreviewEvent);
+      } else if (type === 'confirm_save') {
+        this.callbacks.onConfirmSave();
+      } else if (type === 'error') {
+        clearHandshakeWatchdog();
+        const errMsg =
+          typeof msg.message === 'string' && msg.message
+            ? msg.message
+            : params.lang === 'bn'
+            ? 'লাইভ ভয়েস সংযোগ বিচ্ছিন্ন হয়েছে।'
+            : 'Live voice connection error.';
+        this.disconnect();
+        this.callbacks.onError(errMsg);
+      } else if (type === 'session_ended') {
+        clearHandshakeWatchdog();
+        const reason = typeof msg.reason === 'string' ? msg.reason : undefined;
+        this.disconnect();
+        this.callbacks.onEnded(reason);
+      }
+    };
+
+    ws.onerror = () => {
+      clearHandshakeWatchdog();
+      if (this.isStopped) return;
+      const failedBeforeOpen = !this.hasOpened;
+      this.disconnect();
+      if (failedBeforeOpen && this.callbacks.onUnavailable) {
+        this.callbacks.onUnavailable();
+        return;
+      }
+      this.callbacks.onError(
+        params.lang === 'bn'
+          ? 'লাইভ ভয়েস সার্ভারে সংযোগ হয়নি।'
+          : 'Could not connect to live voice server.'
+      );
+    };
+
+    ws.onclose = () => {
+      clearHandshakeWatchdog();
+      if (!this.isStopped) {
+        const failedBeforeOpen = !this.hasOpened;
+        this.disconnect();
+        if (failedBeforeOpen && this.callbacks.onUnavailable) {
+          this.callbacks.onUnavailable();
+          return;
+        }
+        this.callbacks.onEnded();
+      }
+    };
+
     // Create & unlock output AudioContext immediately inside user gesture
     try {
       const AudioCtx =
@@ -206,6 +339,7 @@ export class LiveVoiceClient {
         },
       });
     } catch {
+      clearHandshakeWatchdog();
       this.disconnect();
       this.callbacks.onError(
         params.lang === 'bn'
@@ -216,6 +350,7 @@ export class LiveVoiceClient {
     }
 
     if (this.isStopped) {
+      clearHandshakeWatchdog();
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
@@ -260,7 +395,10 @@ export class LiveVoiceClient {
       silentGain.connect(this.inputCtx.destination);
       this.sourceNode = source;
       this.processorNode = processor;
+      audioSetupComplete = true;
+      maybeMarkReady();
     } catch {
+      clearHandshakeWatchdog();
       this.disconnect();
       this.callbacks.onError(
         params.lang === 'bn'
@@ -269,98 +407,6 @@ export class LiveVoiceClient {
       );
       return;
     }
-
-    // Open WebSocket to server proxy
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/api/live-voice`;
-    const ws = new WebSocket(wsUrl);
-    this.ws = ws;
-
-    ws.onopen = () => {
-      if (this.isStopped) {
-        ws.close();
-        return;
-      }
-      this.hasOpened = true;
-      ws.send(
-        JSON.stringify({
-          type: 'init',
-          lang: params.lang,
-          todayISO: getTodayISO(),
-          context: params.context,
-        })
-      );
-    };
-
-    ws.onmessage = (event) => {
-      if (this.isStopped) return;
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(String(event.data)) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-
-      const type = typeof msg.type === 'string' ? msg.type : '';
-      if (type === 'ready') {
-        this.isReady = true;
-        this.setStatus('listening');
-      } else if (type === 'audio' && typeof msg.data === 'string') {
-        this.enqueueOutputAudio(msg.data);
-      } else if (type === 'interrupted') {
-        this.stopQueuedPlayback();
-      } else if (type === 'input_transcript' && typeof msg.text === 'string') {
-        this.callbacks.onInputTranscript(msg.text);
-      } else if (type === 'output_transcript' && typeof msg.text === 'string') {
-        this.callbacks.onOutputTranscript(msg.text);
-      } else if (type === 'turn_complete') {
-        this.callbacks.onTurnComplete();
-      } else if (type === 'preview' && msg.preview && typeof msg.preview === 'object') {
-        this.callbacks.onPreview(msg.preview as LivePreviewEvent);
-      } else if (type === 'confirm_save') {
-        this.callbacks.onConfirmSave();
-      } else if (type === 'error') {
-        const errMsg =
-          typeof msg.message === 'string' && msg.message
-            ? msg.message
-            : params.lang === 'bn'
-            ? 'লাইভ ভয়েস সংযোগ বিচ্ছিন্ন হয়েছে।'
-            : 'Live voice connection error.';
-        this.disconnect();
-        this.callbacks.onError(errMsg);
-      } else if (type === 'session_ended') {
-        const reason = typeof msg.reason === 'string' ? msg.reason : undefined;
-        this.disconnect();
-        this.callbacks.onEnded(reason);
-      }
-    };
-
-    ws.onerror = () => {
-      if (this.isStopped) return;
-      const failedBeforeOpen = !this.hasOpened;
-      this.disconnect();
-      if (failedBeforeOpen && this.callbacks.onUnavailable) {
-        this.callbacks.onUnavailable();
-        return;
-      }
-      this.callbacks.onError(
-        params.lang === 'bn'
-          ? 'লাইভ ভয়েস সার্ভারে সংযোগ হয়নি।'
-          : 'Could not connect to live voice server.'
-      );
-    };
-
-    ws.onclose = () => {
-      if (!this.isStopped) {
-        const failedBeforeOpen = !this.hasOpened;
-        this.disconnect();
-        if (failedBeforeOpen && this.callbacks.onUnavailable) {
-          this.callbacks.onUnavailable();
-          return;
-        }
-        this.callbacks.onEnded();
-      }
-    };
   }
 
   sendTextTurn(text: string) {
