@@ -404,6 +404,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
   const fallbackVoiceTimerRef = useRef<number | null>(null);
   const fallbackSpeechWatchdogRef = useRef<number | null>(null);
   const startFallbackListenRef = useRef<() => void>(() => {});
+  const serverLiveVoiceRef = useRef<boolean | null>(null);
 
   const scheduleFabFade = () => {
     if (typeof window === 'undefined') return;
@@ -665,7 +666,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     }
   }, [liveVoiceStatus]);
 
-  // Always restart fresh whenever the assistant is closed (via X, backdrop, or hardware Back)
+  // Always restart fresh whenever the assistant is closed, and pre-warm backend when opened
   useEffect(() => {
     if (!isOpen) {
       clearPendingPostSave();
@@ -683,6 +684,20 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       setIsSubmitting(false);
       setActivePicker(null);
       setAssistantLang(lang);
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      fetch('/api/health')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { liveVoice?: unknown } | null) => {
+          if (data && typeof data.liveVoice === 'boolean') {
+            serverLiveVoiceRef.current = data.liveVoice;
+          }
+        })
+        .catch(() => {
+          // Ignore pre-warm errors
+        });
     }
   }, [isOpen, lang]);
 
@@ -753,9 +768,15 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
     setLiveVoiceStatus('speaking');
     let settled = false;
+    let started = false;
+    let startGuard: number | null = null;
     const settleOnce = () => {
       if (settled) return;
       settled = true;
+      if (startGuard !== null) {
+        window.clearTimeout(startGuard);
+        startGuard = null;
+      }
       finish();
     };
 
@@ -764,12 +785,31 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       utter.lang = speakLang === 'bn' ? 'bn-BD' : 'en-US';
       const voice = pickBestSpeechVoice(speakLang);
       if (voice) utter.voice = voice;
-      utter.rate = 1.02;
+      utter.rate = 1.06;
+      utter.onstart = () => {
+        started = true;
+        if (startGuard !== null) {
+          window.clearTimeout(startGuard);
+          startGuard = null;
+        }
+      };
       utter.onend = settleOnce;
       utter.onerror = settleOnce;
 
-      const maxWait = Math.min(18_000, Math.max(2500, clean.length * 95));
-      fallbackSpeechWatchdogRef.current = window.setTimeout(settleOnce, maxWait);
+      // If Android/browser TTS doesn't begin speaking within 550ms, start mic immediately instead of stalling
+      startGuard = window.setTimeout(() => {
+        startGuard = null;
+        if (!started && !settled) {
+          cancelBrowserSpeech();
+          settleOnce();
+        }
+      }, 550);
+
+      const maxWait = Math.min(12_000, Math.max(2000, clean.length * 80));
+      fallbackSpeechWatchdogRef.current = window.setTimeout(() => {
+        settleOnce();
+      }, maxWait);
+
       window.speechSynthesis.speak(utter);
     } catch {
       settleOnce();
@@ -1129,29 +1169,9 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
         setVoiceError(msg);
       },
       onUnavailable: () => {
-        // WebSocket /api/live-voice unavailable on host (e.g. Vercel serverless):
-        // seamlessly switch to turn-based interactive voice mode!
+        serverLiveVoiceRef.current = false;
         liveVoiceRef.current = null;
-        fallbackVoiceActiveRef.current = true;
-        if (fallbackVoiceTimerRef.current !== null) {
-          window.clearTimeout(fallbackVoiceTimerRef.current);
-        }
-        fallbackVoiceTimerRef.current = window.setTimeout(() => {
-          if (!fallbackVoiceActiveRef.current) return;
-          stopListening(true);
-          setStatusNote(getTranslations(assistantLang).assistant.liveSessionTimeoutNote);
-        }, FALLBACK_VOICE_MAX_MS);
-
-        const greetingText =
-          assistantLang === 'bn'
-            ? 'হ্যালো! আমি আপনার অর্থগ্রো অ্যাসিস্ট্যান্ট। আজ আপনার হিসাব ও অর্থ ব্যবস্থাপনায় কীভাবে সাহায্য করতে পারি?'
-            : "Hello! I'm your OrthoGro assistant. How can I help you manage your finances today?";
-
-        setChatMessages((prev) => [
-          ...prev,
-          { id: `va_greet_${Date.now()}`, role: 'assistant', text: greetingText },
-        ]);
-        speakFallbackTurn(greetingText, assistantLang, { resumeListen: true });
+        startFallbackVoiceSession();
       },
       onEnded: (reason) => {
         liveVoiceRef.current = null;
@@ -1337,6 +1357,40 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
     }
   };
 
+  const startFallbackVoiceSession = () => {
+    stopListening(true);
+    abortPendingAI();
+    setVoiceError(null);
+    setStatusNote(null);
+    setAiTranscript(null);
+    setShowHelp(false);
+
+    fallbackVoiceActiveRef.current = true;
+    if (fallbackVoiceTimerRef.current !== null) {
+      window.clearTimeout(fallbackVoiceTimerRef.current);
+    }
+    fallbackVoiceTimerRef.current = window.setTimeout(() => {
+      if (!fallbackVoiceActiveRef.current) return;
+      stopListening(true);
+      setStatusNote(getTranslations(assistantLang).assistant.liveSessionTimeoutNote);
+    }, FALLBACK_VOICE_MAX_MS);
+
+    const greetingText =
+      assistantLang === 'bn'
+        ? 'হ্যালো! আমি আপনার অর্থগ্রো অ্যাসিস্ট্যান্ট। আজ আপনার হিসাব ও অর্থ ব্যবস্থাপনায় কীভাবে সাহায্য করতে পারি?'
+        : "Hello! I'm your OrthoGro assistant. How can I help you manage your finances today?";
+    const quickSpokenIntro =
+      assistantLang === 'bn'
+        ? 'হ্যালো! বলুন, কীভাবে সাহায্য করতে পারি?'
+        : 'Hi! How can I help today?';
+
+    setChatMessages((prev) => [
+      ...prev,
+      { id: `va_greet_${Date.now()}`, role: 'assistant', text: greetingText },
+    ]);
+    speakFallbackTurn(quickSpokenIntro, assistantLang, { resumeListen: true });
+  };
+
   startFallbackListenRef.current = startSpeechRecognitionTurn;
 
   const startListening = () => {
@@ -1347,6 +1401,12 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
 
     const currentlyOnline = typeof navigator === 'undefined' ? isOnline : navigator.onLine;
     setIsOnline(currentlyOnline);
+
+    // If /api/health already reported liveVoice=false (e.g. Vercel), start interactive voice immediately with zero WS delay!
+    if (currentlyOnline && serverLiveVoiceRef.current === false) {
+      startFallbackVoiceSession();
+      return;
+    }
 
     // Online mode -> Real-Time Interactive Gemini Live two-way voice (auto-falls back if WS blocked)!
     if (currentlyOnline && liveVoiceSupported) {
