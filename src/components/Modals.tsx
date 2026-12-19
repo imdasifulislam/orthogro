@@ -86,6 +86,7 @@ import {
 } from './BudgetRuleTab';
 import { type AddableItemKind, TransactionPickerDrawer } from './TransactionPickerDrawer';
 import { getTransactionHierarchy } from '../utils/transactionDisplay';
+import { type NetWorthPrivacyMode } from './NetWorthSeasonOverlay';
 
 /* --- Toast Container --- */
 export const ToastContainer: React.FC<{
@@ -616,7 +617,7 @@ const DrilldownTxRow: React.FC<{
           </div>
           {hierarchy.extraNote && (
             <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
-              {hierarchy.extraNote}
+              {hierarchy.extraNote.replace(/\r?\n+/g, ', ')}
             </p>
           )}
         </div>
@@ -3214,9 +3215,11 @@ export const CustomizeGridsModal: React.FC<{
   visibleGrids: Record<GridKey, boolean>;
   showPriorityNudgeCard?: boolean;
   showAssistantButton: boolean;
+  netWorthPrivacyMode?: NetWorthPrivacyMode;
   onToggleGrid: (key: GridKey) => void;
   onTogglePriorityNudgeCard?: () => void;
   onToggleAssistantButton: () => void;
+  onChangeNetWorthPrivacyMode?: (mode: NetWorthPrivacyMode) => void;
   onReorderGrids: (newOrder: GridKey[]) => void;
   onClose: () => void;
 }> = ({
@@ -3225,9 +3228,11 @@ export const CustomizeGridsModal: React.FC<{
   visibleGrids,
   showPriorityNudgeCard = true,
   showAssistantButton,
+  netWorthPrivacyMode = 'season',
   onToggleGrid,
   onTogglePriorityNudgeCard,
   onToggleAssistantButton,
+  onChangeNetWorthPrivacyMode,
   onReorderGrids,
   onClose,
 }) => {
@@ -3329,6 +3334,55 @@ export const CustomizeGridsModal: React.FC<{
                   </span>
                 </span>
               </label>
+            </div>
+          )}
+          {onChangeNetWorthPrivacyMode && (
+            <div className="mb-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+              <div className="rounded-xl border border-emerald-200/80 bg-[#F4FAF6] px-3 py-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/25">
+                <span className="block text-sm font-bold text-[#14532d] dark:text-emerald-300">
+                  {t.dashboard.netWorthPrivacyTitle}
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label={t.dashboard.netWorthPrivacyTitle}
+                  className="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-white/80 p-1 ring-1 ring-emerald-200/70 dark:bg-slate-900/80 dark:ring-emerald-900/60"
+                >
+                  {(
+                    [
+                      { key: 'season', label: t.dashboard.nwModeSeason },
+                      { key: 'hidden', label: t.dashboard.nwModeHidden },
+                      { key: 'visible', label: t.dashboard.nwModeVisible },
+                    ] as Array<{ key: NetWorthPrivacyMode; label: string }>
+                  ).map((opt) => {
+                    const isSelected = netWorthPrivacyMode === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => onChangeNetWorthPrivacyMode(opt.key)}
+                        className={`min-h-[34px] cursor-pointer rounded-lg px-2 py-1 text-[11px] font-bold transition-all ${
+                          isSelected
+                            ? opt.key === 'visible'
+                              ? 'bg-slate-800 text-white shadow-xs dark:bg-slate-200 dark:text-slate-900'
+                              : 'bg-[#15803d] text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-emerald-50/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="block truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {netWorthPrivacyMode === 'season'
+                    ? t.dashboard.nwModeSeasonDesc
+                    : netWorthPrivacyMode === 'hidden'
+                    ? t.dashboard.nwModeHiddenDesc
+                    : t.dashboard.nwModeVisibleDesc}
+                </p>
+              </div>
             </div>
           )}
           {gridOrder.map((key, idx) => {

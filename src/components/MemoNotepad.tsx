@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
+  ClipboardPaste,
   Copy,
   MessageSquare,
   Plus,
@@ -40,6 +41,7 @@ import {
   hasVisibleNoteText,
 } from './NoteBlockEditor';
 import { ContainerBottomScrollGlow } from './BottomScrollGlow';
+import { type ParsedMemoRow, parseBazarPasteText } from '../utils/memoPasteParser';
 
 interface MemoNotepadProps {
   memos: BazarMemo[];
@@ -329,6 +331,11 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
   const [shareTextDraft, setShareTextDraft] = useState('');
   const [copiedJustNow, setCopiedJustNow] = useState(false);
 
+  // Smart Paste Bazar List sheet
+  const [isPasteSheetOpen, setIsPasteSheetOpen] = useState(false);
+  const [pasteDraftText, setPasteDraftText] = useState('');
+  const pasteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
   // Keep latest state in a ref for unmount & back-button auto-save safety
   const latestRef = useRef({
     isMemoEditorOpen,
@@ -350,6 +357,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     onSaveNote,
     activeMemoPicker,
     shareSheet,
+    isPasteSheetOpen,
     expenseDrawer,
     untitled: t.common.untitled,
   });
@@ -374,6 +382,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     onSaveNote,
     activeMemoPicker,
     shareSheet,
+    isPasteSheetOpen,
     expenseDrawer,
     untitled: t.common.untitled,
   };
@@ -489,7 +498,8 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
           selectedNote ||
           activeMemoPicker ||
           expenseDrawer ||
-          shareSheet
+          shareSheet ||
+          isPasteSheetOpen
       )
     );
   }, [
@@ -499,6 +509,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     activeMemoPicker,
     expenseDrawer,
     shareSheet,
+    isPasteSheetOpen,
     onNoteModalOpenChange,
   ]);
 
@@ -786,6 +797,10 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
       setActiveMemoPicker(null);
       return;
     }
+    if (s.isPasteSheetOpen) {
+      setIsPasteSheetOpen(false);
+      return;
+    }
     if (s.shareSheet) {
       setShareSheet(null);
       return;
@@ -806,11 +821,26 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
 
   // Escape key closes top-most sheet/drawer/modal; Ctrl/Cmd+S saves active editor
   useEffect(() => {
-    if (!shareSheet && !expenseDrawer && !isAddingNote && !selectedNote && !isMemoEditorOpen) return;
+    if (
+      !isPasteSheetOpen &&
+      !shareSheet &&
+      !expenseDrawer &&
+      !isAddingNote &&
+      !selectedNote &&
+      !isMemoEditorOpen
+    ) {
+      return;
+    }
     const handleKey = (e: KeyboardEvent) => {
       const s = latestRef.current;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        if (!s.shareSheet && !s.expenseDrawer && !s.activeMemoPicker && !s.isReadOnly) {
+        if (
+          !s.isPasteSheetOpen &&
+          !s.shareSheet &&
+          !s.expenseDrawer &&
+          !s.activeMemoPicker &&
+          !s.isReadOnly
+        ) {
           if (s.isAddingNote || s.selectedNote) {
             e.preventDefault();
             void handleExplicitSaveNote();
@@ -825,7 +855,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
       }
       if (e.key !== 'Escape') return;
       if (s.activeMemoPicker) return;
-      if (s.shareSheet) {
+      if (s.isPasteSheetOpen) {
+        setIsPasteSheetOpen(false);
+      } else if (s.shareSheet) {
         setShareSheet(null);
       } else if (s.expenseDrawer) {
         setExpenseDrawer(null);
@@ -838,7 +870,15 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shareSheet, expenseDrawer, activeMemoPicker, isAddingNote, selectedNote, isMemoEditorOpen]);
+  }, [
+    isPasteSheetOpen,
+    shareSheet,
+    expenseDrawer,
+    activeMemoPicker,
+    isAddingNote,
+    selectedNote,
+    isMemoEditorOpen,
+  ]);
 
   const handleRowChange = (
     idx: number,
@@ -905,6 +945,135 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
     const nextIndex = memoRows.length;
     pendingRowFocusRef.current = { index: nextIndex, field };
     setMemoRows((prev) => [...prev, createEmptyRow()]);
+  };
+
+  const insertParsedMemoRows = (
+    parsedItems: ParsedMemoRow[],
+    suggestedTitle?: string,
+    options?: { targetIndex?: number; replaceTarget?: boolean }
+  ) => {
+    if (parsedItems.length === 0) return;
+
+    if (suggestedTitle && !memoNoteText.trim()) {
+      setMemoNoteText(suggestedTitle);
+    }
+
+    setMemoRows((prev) => {
+      let merged: DraftMemoRow[];
+      if (options?.targetIndex !== undefined) {
+        const idx = options.targetIndex;
+        const before = prev.slice(0, idx);
+        const after = prev
+          .slice(idx + 1)
+          .filter((r) => r.name.trim() !== '' || r.qty.trim() !== '' || r.price.trim() !== '');
+        merged = options.replaceTarget
+          ? [...before, ...parsedItems, ...after]
+          : [...before, prev[idx], ...parsedItems, ...after];
+      } else {
+        const existingNonEmpty = prev.filter(
+          (r) => r.name.trim() !== '' || r.qty.trim() !== '' || r.price.trim() !== ''
+        );
+        merged = [...existingNonEmpty, ...parsedItems];
+      }
+      const capped = merged.slice(0, 200);
+      return capped.length > 0 ? capped : [createEmptyRow()];
+    });
+
+    onNotify(
+      'success',
+      parsedItems.length === 1
+        ? t.memo.pasteSingleToast
+        : t.memo.pasteSuccessToast.replace('{count}', String(parsedItems.length))
+    );
+  };
+
+  const handleItemNamePaste = (
+    idx: number,
+    e: React.ClipboardEvent<HTMLInputElement>
+  ) => {
+    if (isReadOnly) return;
+    const raw = e.clipboardData?.getData('text/plain') || '';
+    if (!raw.trim()) return;
+
+    const parsed = parseBazarPasteText(raw);
+    const shouldIntercept =
+      parsed.items.length >= 2 ||
+      (parsed.items.length === 1 &&
+        (raw.includes('\n') || parsed.items[0].qty !== '' || parsed.items[0].price !== ''));
+
+    if (!shouldIntercept) return;
+
+    e.preventDefault();
+    const row = memoRows[idx];
+    const isRowBlank =
+      row && row.name.trim() === '' && row.qty.trim() === '' && row.price.trim() === '';
+    const el = e.currentTarget;
+    const allSelected =
+      el.selectionStart === 0 &&
+      el.selectionEnd === el.value.length &&
+      el.value.length > 0;
+
+    insertParsedMemoRows(parsed.items, parsed.suggestedTitle, {
+      targetIndex: idx,
+      replaceTarget: Boolean(isRowBlank || allSelected),
+    });
+  };
+
+  const handleMemoTitlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (isReadOnly) return;
+    const raw = e.clipboardData?.getData('text/plain') || '';
+    if (!raw.trim()) return;
+    const parsed = parseBazarPasteText(raw);
+    if (!raw.includes('\n') && parsed.items.length < 2) return;
+    if (parsed.items.length === 0) return;
+
+    e.preventDefault();
+    insertParsedMemoRows(parsed.items, parsed.suggestedTitle);
+  };
+
+  const openPasteSheet = async () => {
+    if (isReadOnly) return;
+    let initialText = '';
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (clip && clip.trim()) {
+          initialText = clip;
+        }
+      } catch {
+        // User can paste manually in the sheet box
+      }
+    }
+    setPasteDraftText(initialText);
+    setIsPasteSheetOpen(true);
+    window.setTimeout(() => {
+      pasteTextareaRef.current?.focus();
+    }, 60);
+  };
+
+  const handlePasteFromClipboardInSheet = async () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (clip.trim()) {
+          setPasteDraftText(clip);
+          return;
+        }
+      } catch {
+        // Fall back to focusing textarea for manual paste
+      }
+    }
+    pasteTextareaRef.current?.focus();
+    onNotify('info', t.memo.pasteClipboardBlocked);
+  };
+
+  const pastePreview = parseBazarPasteText(pasteDraftText);
+
+  const handleApplyPasteSheet = () => {
+    if (isReadOnly || pastePreview.items.length === 0) return;
+    insertParsedMemoRows(pastePreview.items, pastePreview.suggestedTitle);
+    setPasteDraftText('');
+    setIsPasteSheetOpen(false);
   };
 
   const openExpenseDrawerForActive = () => {
@@ -1011,14 +1180,14 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
           const label = i.qty ? `${i.name} (${i.qty})` : i.name;
           return i.price > 0 ? `${label}: ${formatMoney(i.price, currency)}` : label;
         })
-        .join(', ');
+        .join('\n');
       const cashBreakdown =
         isCashMode && expenseDrawer.cashBefore !== undefined
           ? `${t.memo.cashBeforeLabel}: ${formatMoney(expenseDrawer.cashBefore, currency)}, ${
               t.memo.cashAfterLabel
             }: ${formatMoney(expenseDrawer.cashAfter ?? 0, currency)}`
           : '';
-      const combinedNote = [cashBreakdown, itemsDescription].filter(Boolean).join(' · ');
+      const combinedNote = [cashBreakdown, itemsDescription].filter(Boolean).join('\n');
       const finalTitle =
         drawerTitle.trim() || `${t.memo.bazarMemoPrefix} (${drawerDate})`;
 
@@ -1377,6 +1546,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                 placeholder={t.memo.memoNotePlaceholder}
                 value={memoNoteText}
                 onChange={(e) => setMemoNoteText(e.target.value)}
+                onPaste={handleMemoTitlePaste}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -1440,6 +1610,7 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                         placeholder={t.memo.addItemPlaceholder}
                         value={row.name}
                         onChange={(e) => handleRowChange(idx, 'name', e.target.value)}
+                        onPaste={(e) => handleItemNamePaste(idx, e)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
@@ -1561,9 +1732,9 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                 })}
               </div>
 
-              {/* Add item trigger */}
+              {/* Add item & Paste List triggers */}
               {!isReadOnly && (
-                <div className="pt-1 pl-1">
+                <div className="flex items-center justify-between gap-2 pt-1.5 pl-1 pr-1">
                   <button
                     type="button"
                     onClick={() => appendAndFocusRow()}
@@ -1571,6 +1742,14 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {t.memo.addItemBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openPasteSheet()}
+                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/70 px-2.5 py-1 text-xs font-bold text-[#16845B] transition-colors hover:bg-emerald-100/80 active:scale-[0.98] dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                  >
+                    <ClipboardPaste className="h-3.5 w-3.5" />
+                    <span>{t.memo.pasteListBtn}</span>
                   </button>
                 </div>
               )}
@@ -2633,6 +2812,139 @@ export const MemoNotepad: React.FC<MemoNotepadProps> = ({
                   </a>
                 </div>
               </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Slide-Up Smart Paste Bazar List Sheet (Portal z-55) */}
+      {isPasteSheetOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[55] flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setIsPasteSheetOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="memo-paste-sheet-title"
+              onClick={(e) => e.stopPropagation()}
+              className="animate-drawer-up flex max-h-[88vh] w-full max-w-md flex-col rounded-t-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:rounded-3xl dark:border-slate-800 dark:bg-slate-900"
+            >
+              {/* Mobile Drag Handle */}
+              <div className="mb-3 flex shrink-0 justify-center sm:hidden">
+                <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+              </div>
+
+              {/* Header */}
+              <div className="flex shrink-0 items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400">
+                    <ClipboardPaste className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3
+                      id="memo-paste-sheet-title"
+                      className="text-base font-extrabold text-[#102A43] dark:text-slate-100"
+                    >
+                      {t.memo.pasteModalTitle}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {t.memo.pasteModalSubtitle}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsPasteSheetOpen(false)}
+                  aria-label={t.common.close}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Input Textarea + Quick Clipboard Read */}
+              <div className="mt-4 shrink-0">
+                <div className="relative">
+                  <textarea
+                    ref={pasteTextareaRef}
+                    rows={5}
+                    value={pasteDraftText}
+                    onChange={(e) => setPasteDraftText(e.target.value)}
+                    placeholder={t.memo.pastePlaceholder}
+                    className="w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3 pr-20 text-sm leading-relaxed text-[#102A43] placeholder:text-slate-400 outline-none transition-colors focus:border-[#16845B] focus:bg-white dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500 dark:focus:bg-slate-950"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteFromClipboardInSheet()}
+                    className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#16845B] shadow-xs transition-colors hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:hover:bg-slate-700"
+                  >
+                    <ClipboardPaste className="h-3 w-3" />
+                    <span>{t.memo.pasteClipboardBtn}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Live Parsed Preview */}
+              <div className="mt-3 flex min-h-0 flex-1 flex-col">
+                {pastePreview.items.length > 0 ? (
+                  <>
+                    <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+                      <span>
+                        {t.memo.pasteDetectedLabel} ({pastePreview.items.length})
+                      </span>
+                      {pastePreview.suggestedTitle && (
+                        <span className="max-w-[55%] truncate rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {pastePreview.suggestedTitle}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-h-0 max-h-44 flex-1 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/50">
+                      <ul className="space-y-1 text-xs">
+                        {pastePreview.items.map((item, i) => (
+                          <li key={i} className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 flex-1 truncate font-medium text-[#102A43] dark:text-slate-200">
+                              {item.name}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {item.qty && (
+                                <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-[#16845B] dark:bg-emerald-950/60 dark:text-emerald-400">
+                                  {item.qty}
+                                </span>
+                              )}
+                              {item.price && (
+                                <span className="font-mono-num text-[11px] font-bold tabular-nums text-slate-600 dark:text-slate-300">
+                                  {formatMoney(Number(item.price), currency)}
+                                </span>
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </>
+                ) : (
+                  <p className="py-2 text-center text-xs text-slate-400 dark:text-slate-500">
+                    {t.memo.pasteEmptyHint}
+                  </p>
+                )}
+              </div>
+
+              {/* Apply CTA */}
+              <button
+                type="button"
+                disabled={pastePreview.items.length === 0}
+                onClick={handleApplyPasteSheet}
+                className="mt-4 flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-[#16845B] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#126B4A] active:scale-[0.99] disabled:opacity-45"
+              >
+                <Check className="h-4 w-4" />
+                <span>
+                  {t.memo.pasteApplyBtn}
+                  {pastePreview.items.length > 0 ? ` (${pastePreview.items.length})` : ''}
+                </span>
+              </button>
             </div>
           </div>,
           document.body

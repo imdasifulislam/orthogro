@@ -151,3 +151,109 @@ export function getTransactionHierarchy(
     subCategoryLabel: '',
   };
 }
+
+export interface ParsedTransactionNoteLine {
+  label: string;
+  value?: string;
+}
+
+export interface ParsedTransactionNoteDisplay {
+  isItemized: boolean;
+  lines: ParsedTransactionNoteLine[];
+}
+
+const ITEM_PRICE_LINE_REGEX =
+  /^(.+?):\s*([৳$€£₹]?\s*[0-9০-৯][0-9০-৯,.]*(?:\.[0-9০-৯]+)?(?:\s*[৳$€£₹]|(?:\s*(?:SAR|BDT|TK)))?|[৳$€£₹]\s*—)$/i;
+
+function splitNoteLineLabelValue(rawLine: string): ParsedTransactionNoteLine {
+  const line = rawLine.trim();
+  // Keep cash-count summary lines (contain comma between Before/After) as a single summary line
+  if (/,/.test(line) && /:/.test(line) && (line.match(/:/g) || []).length >= 2) {
+    return { label: line };
+  }
+  const match = line.match(ITEM_PRICE_LINE_REGEX);
+  if (match && match[1]?.trim() && match[2]?.trim()) {
+    return {
+      label: match[1].trim(),
+      value: match[2].trim(),
+    };
+  }
+  return { label: line };
+}
+
+export function parseTransactionNoteDisplay(rawNote: string): ParsedTransactionNoteDisplay {
+  const note = rawNote.trim();
+  if (!note) return { isItemized: false, lines: [] };
+
+  // 1. Multi-line notes saved with newlines
+  if (note.includes('\n')) {
+    const rawLines = note
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (rawLines.length >= 2) {
+      return {
+        isItemized: true,
+        lines: rawLines.map(splitNoteLineLabelValue),
+      };
+    }
+    return {
+      isItemized: false,
+      lines: rawLines.map((label) => ({ label })),
+    };
+  }
+
+  // 2. Legacy single-line Bazar Memo notes:
+  // e.g. "Rice (5 kg): ৳400, Oil (2 L): ৳350" or "Before Bazar: ৳5,000, After Bazar: ৳3,200 · Rice: ৳400, Oil: ৳350"
+  const topParts = note.split(/\s+·\s+/).map((p) => p.trim()).filter(Boolean);
+  const candidateItems: string[] = [];
+
+  for (const part of topParts) {
+    const isCashSummary = /:\s*[৳$€£₹]?[\d,.]+.*,\s*[^:]+:\s*[৳$€£₹]?[\d,.]+/.test(part)
+      && (part.match(/,/g) || []).length <= 3
+      && !/(?:\([^)]+\)|:\s*[৳$€£₹]?[\d,.]+\s*,){2,}/.test(part);
+
+    if (isCashSummary && topParts.length >= 2) {
+      candidateItems.push(part);
+      continue;
+    }
+
+    // Split on comma-space only when NOT followed by digits (keeps "৳5,000" intact)
+    const commaSegments = part
+      .split(/,\s+(?=[^\d\s])/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (commaSegments.length >= 2) {
+      candidateItems.push(...commaSegments);
+    } else {
+      candidateItems.push(part);
+    }
+  }
+
+  const looksLikeMemoItems =
+    candidateItems.length >= 2 &&
+    (topParts.length >= 2 ||
+      candidateItems.filter((seg) => ITEM_PRICE_LINE_REGEX.test(seg)).length >= 2 ||
+      candidateItems.filter((seg) => /\([^)]{1,30}\)/.test(seg)).length >= 2);
+
+  if (looksLikeMemoItems) {
+    return {
+      isItemized: true,
+      lines: candidateItems.map(splitNoteLineLabelValue),
+    };
+  }
+
+  return {
+    isItemized: false,
+    lines: [{ label: note }],
+  };
+}
+
+export function formatItemizedNoteForEdit(rawNote: string): string {
+  const parsed = parseTransactionNoteDisplay(rawNote);
+  if (!parsed.isItemized) return rawNote;
+  return parsed.lines
+    .map((line) => (line.value ? `${line.label}: ${line.value}` : line.label))
+    .join('\n');
+}

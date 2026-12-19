@@ -37,7 +37,12 @@ let cachedTextAi: GoogleGenAI | null = null;
 let cachedLiveAi: GoogleGenAI | null = null;
 
 export function getGeminiApiKey(): string {
-  return process.env.GEMINI_API_KEY?.trim() || '';
+  return (
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GOOGLE_API_KEY?.trim() ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+    ''
+  );
 }
 
 export function getTextGeminiClient(): GoogleGenAI | null {
@@ -48,7 +53,7 @@ export function getTextGeminiClient(): GoogleGenAI | null {
     cachedTextAi = new GoogleGenAI({
       apiKey: key,
       httpOptions: {
-        timeout: 12_000,
+        timeout: 8_000,
         headers: { 'User-Agent': 'aistudio-build' },
       },
     });
@@ -764,7 +769,7 @@ PARSING RULES:
 
     let interaction;
     try {
-      interaction = await withRetry(() => runModel(PRIMARY_GEMINI_MODEL), 2);
+      interaction = await runModel(PRIMARY_GEMINI_MODEL);
     } catch (primaryErr) {
       const pStatus =
         typeof primaryErr === 'object' && primaryErr !== null && 'status' in primaryErr

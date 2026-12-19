@@ -7,6 +7,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   PieChart,
   PiggyBank,
   Plus,
@@ -48,6 +50,11 @@ import {
 import { groupActiveDebtsByPerson } from '../utils/debtGrouping';
 import { CategoryPieChart } from './CategoryPieChart';
 import { SwipeableTransaction } from './SwipeableTransaction';
+import {
+  NetWorthSeasonOverlay,
+  type NetWorthPrivacyMode,
+  getBanglaSeason,
+} from './NetWorthSeasonOverlay';
 
 const EXPENSE_CHART_COLORS = [
   '#D94848',
@@ -639,6 +646,7 @@ const SurplusProgressRing: React.FC<SurplusProgressRingProps> = ({
 interface HomeDashboardProps {
   userDisplayName?: string;
   showPriorityNudgeCard?: boolean;
+  netWorthPrivacyMode?: NetWorthPrivacyMode;
   transactions: Transaction[];
   wallets: string[];
   savingsList: string[];
@@ -682,6 +690,7 @@ interface HomeDashboardProps {
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   userDisplayName = '',
   showPriorityNudgeCard = true,
+  netWorthPrivacyMode = 'season',
   transactions,
   wallets,
   savingsList,
@@ -817,6 +826,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   );
   const [goalsCardsSettled, setGoalsCardsSettled] = useState(goalsCardsEntered);
   const [showNetWorthTrendNote, setShowNetWorthTrendNote] = useState(false);
+  const [isNetWorthRevealed, setIsNetWorthRevealed] = useState<boolean>(
+    () => netWorthPrivacyMode === 'visible'
+  );
+  const [hasRevealedOnce, setHasRevealedOnce] = useState(false);
+  const prevPrivacyModeRef = useRef<NetWorthPrivacyMode>(netWorthPrivacyMode);
+  useEffect(() => {
+    if (prevPrivacyModeRef.current === netWorthPrivacyMode) return;
+    prevPrivacyModeRef.current = netWorthPrivacyMode;
+    setShowNetWorthTrendNote(false);
+    setIsNetWorthRevealed(netWorthPrivacyMode === 'visible');
+  }, [netWorthPrivacyMode]);
   const [quickBalanceTab, setQuickBalanceTab] = useState<
     'wallets' | 'savings' | 'lent' | 'liabilities' | null
   >(null);
@@ -2095,16 +2115,49 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         const totalAssets =
           metrics.availableCashBalance + metrics.totalSavings + metrics.dispLend;
         const totalLiabilities = metrics.dispBorrow;
+        const isSeasonMode = netWorthPrivacyMode === 'season';
+        const isHiddenMode = netWorthPrivacyMode === 'hidden';
+        const isVisibleMode = netWorthPrivacyMode === 'visible';
+        const shouldUseOverlay = isSeasonMode;
+        const currentSeason = getBanglaSeason();
+        const isNetWorthMasked = !isVisibleMode && !isNetWorthRevealed;
+        const showNetWorthValues = !isNetWorthMasked;
+        const revealValueClass = hasRevealedOnce && showNetWorthValues ? 'nw-value-reveal' : '';
+
+        const handleRevealNetWorth = () => {
+          setHasRevealedOnce(true);
+          setIsNetWorthRevealed(true);
+        };
+
+        const handleToggleNetWorthPrivacy = (e: React.MouseEvent | React.KeyboardEvent) => {
+          e.stopPropagation();
+          setShowNetWorthTrendNote(false);
+          setIsNetWorthRevealed((prev) => {
+            const next = !prev;
+            if (next) setHasRevealedOnce(true);
+            return next;
+          });
+        };
 
         return (
           <div key="netWorth" ref={netWorthCardRef} className="relative">
             <div
               role="button"
               tabIndex={0}
-              onClick={() => onOpenDrilldown('netWorth', null, 'all')}
+              onClick={() => {
+                if (isNetWorthMasked) {
+                  handleRevealNetWorth();
+                  return;
+                }
+                onOpenDrilldown('netWorth', null, 'all');
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
+                  if (isNetWorthMasked) {
+                    handleRevealNetWorth();
+                    return;
+                  }
                   onOpenDrilldown('netWorth', null, 'all');
                 }
               }}
@@ -2123,27 +2176,66 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               />
 
               <div className="relative z-10">
-                {/* Top Header: Title & Date + Breakdown Cue */}
+                {/* Top Header: Title & Date + Privacy Toggle */}
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="truncate text-[11px] font-bold uppercase tracking-[0.06em] text-emerald-100/90 sm:text-xs">
                     {t.dashboard.netWorth}
                   </span>
-                  <span className="shrink-0 text-[11px] font-medium text-emerald-100/80 sm:text-xs">
-                    {formatDisplayDate(getTodayISO(), lang)}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-emerald-100/80 sm:text-xs">
+                      {formatDisplayDate(getTodayISO(), lang)}
+                    </span>
+                    {!isVisibleMode && (
+                      <button
+                        type="button"
+                        onClick={handleToggleNetWorthPrivacy}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleToggleNetWorthPrivacy(e);
+                          } else {
+                            e.stopPropagation();
+                          }
+                        }}
+                        aria-label={
+                          showNetWorthValues
+                            ? t.dashboard.netWorthHideAria
+                            : t.dashboard.netWorthRevealAria
+                        }
+                        title={
+                          showNetWorthValues
+                            ? t.dashboard.netWorthHideAria
+                            : t.dashboard.netWorthRevealAria
+                        }
+                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-white/15 text-emerald-50 transition-colors hover:bg-white/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                      >
+                        {showNetWorthValues ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Main Amount + Trend Indicator */}
                 <div className="mb-4 flex min-w-0 flex-nowrap items-center gap-2">
-                  <div className="font-mono-num min-w-0 truncate text-[26px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-[30px]">
-                    <AnimatedMoneyValue
-                      value={metrics.absoluteNetWorth}
-                      currency={currency}
-                      durationMs={800}
-                      variant="netWorth"
-                    />
+                  <div
+                    className={`font-mono-num min-w-0 truncate text-[26px] leading-tight font-extrabold tracking-tight tabular-nums sm:text-[30px] ${revealValueClass}`}
+                  >
+                    {showNetWorthValues ? (
+                      <AnimatedMoneyValue
+                        value={metrics.absoluteNetWorth}
+                        currency={currency}
+                        durationMs={800}
+                        variant="netWorth"
+                      />
+                    ) : (
+                      <span>{currency} •••,•••</span>
+                    )}
                   </div>
-                  {trendPct !== null && (
+                  {showNetWorthValues && trendPct !== null && (
                     <button
                       type="button"
                       aria-label={t.dashboard.netWorthTrendAria}
@@ -2180,6 +2272,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (isHiddenMode && isNetWorthMasked) {
+                        handleRevealNetWorth();
+                        return;
+                      }
                       onOpenDrilldown('netWorth', 'wallets', 'all');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
@@ -2188,8 +2284,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     <span className="w-full truncate text-[10px] font-semibold leading-tight text-emerald-100/80 sm:text-[11px]">
                       {t.dashboard.netWorthColWallet}
                     </span>
-                    <span className="font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums text-white sm:text-[13px]">
-                      {formatMoney(metrics.availableCashBalance, currency)}
+                    <span
+                      className={`font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums text-white sm:text-[13px] ${revealValueClass}`}
+                    >
+                      {showNetWorthValues
+                        ? formatMoney(metrics.availableCashBalance, currency)
+                        : `${currency} ••••`}
                     </span>
                   </button>
 
@@ -2197,6 +2297,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (isHiddenMode && isNetWorthMasked) {
+                        handleRevealNetWorth();
+                        return;
+                      }
                       onOpenDrilldown('netWorth', 'savings', 'all');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
@@ -2205,8 +2309,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     <span className="w-full truncate text-[10px] font-semibold leading-tight text-emerald-100/80 sm:text-[11px]">
                       {t.dashboard.netWorthColSavingInvest}
                     </span>
-                    <span className="font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums text-white sm:text-[13px]">
-                      {formatMoney(metrics.totalSavings, currency)}
+                    <span
+                      className={`font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums text-white sm:text-[13px] ${revealValueClass}`}
+                    >
+                      {showNetWorthValues
+                        ? formatMoney(metrics.totalSavings, currency)
+                        : `${currency} ••••`}
                     </span>
                   </button>
 
@@ -2214,6 +2322,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (isHiddenMode && isNetWorthMasked) {
+                        handleRevealNetWorth();
+                        return;
+                      }
                       onOpenDrilldown('netWorth', 'liabilities', 'all');
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
@@ -2223,19 +2335,33 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       {t.dashboard.netWorthColLiabilities}
                     </span>
                     <span
-                      className={`font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums sm:text-[13px] ${
-                        metrics.dispBorrow > 0 ? 'text-rose-200' : 'text-white'
+                      className={`font-mono-num mt-0.5 w-full truncate text-xs font-extrabold leading-tight tabular-nums sm:text-[13px] ${revealValueClass} ${
+                        showNetWorthValues && metrics.dispBorrow > 0
+                          ? 'text-rose-200'
+                          : 'text-white'
                       }`}
                     >
-                      {formatMoney(metrics.dispBorrow, currency)}
+                      {showNetWorthValues
+                        ? formatMoney(metrics.dispBorrow, currency)
+                        : `${currency} ••••`}
                     </span>
                   </button>
                 </div>
               </div>
+
+              {/* Text-Free Edge-Framed Six-Season Privacy Overlay (only in Season Theme mode) */}
+              {shouldUseOverlay && (
+                <NetWorthSeasonOverlay
+                  season={currentSeason}
+                  revealed={showNetWorthValues}
+                  ariaLabel={t.dashboard.netWorthRevealAria}
+                  onReveal={handleRevealNetWorth}
+                />
+              )}
             </div>
 
             {/* Auto-Dismissing Floating Formula Popup (5s) */}
-            {trendPct !== null && showNetWorthTrendNote && (
+            {showNetWorthValues && trendPct !== null && showNetWorthTrendNote && (
               <div
                 role="status"
                 aria-live="polite"
