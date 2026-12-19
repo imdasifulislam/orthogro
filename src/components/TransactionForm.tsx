@@ -868,15 +868,27 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
                             isMulti ? 'px-4' : 'px-1'
                           }`}
                         >
-                          <input
-                            type="text"
-                            maxLength={1000}
-                            aria-label={t.txForm.optionalNote}
-                            placeholder={t.txForm.optionalNote}
-                            value={entry.note}
-                            onChange={(e) => handleEntryChange(index, 'note', e.target.value)}
-                            className="w-full bg-transparent py-1.5 text-xs text-[#102A43] placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
-                          />
+                          {(() => {
+                            const isMultilineNote = entry.note.includes('\n');
+                            const visibleRows = isMultilineNote
+                              ? Math.min(4, Math.max(3, entry.note.split('\n').length))
+                              : 1;
+                            return (
+                              <textarea
+                                rows={visibleRows}
+                                maxLength={2000}
+                                aria-label={t.txForm.optionalNote}
+                                placeholder={t.txForm.optionalNote}
+                                value={entry.note}
+                                onChange={(e) => handleEntryChange(index, 'note', e.target.value)}
+                                className={`w-full resize-none leading-relaxed text-[#102A43] placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500 ${
+                                  isMultilineNote
+                                    ? 'max-h-[92px] overflow-y-auto overscroll-y-contain rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/50'
+                                    : 'bg-transparent py-1.5 text-xs'
+                                }`}
+                              />
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>

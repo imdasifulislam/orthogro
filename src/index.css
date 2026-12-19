@@ -1023,4 +1023,311 @@ input[type='number'] {
     0 0 24px 6px rgba(52, 211, 153, 0.45);
 }
 
+/* --- Net Worth Six-Season (ষড়ঋতু) Subtle Privacy Overlay --- */
+@keyframes nwOrganicExpand {
+  0% {
+    transform: scale(0.01) rotate(-8deg);
+  }
+  100% {
+    transform: scale(1.04) rotate(8deg);
+  }
+}
 
+@keyframes nwOrganicBorderExpand {
+  0% {
+    transform: scale(0.01) rotate(-8deg);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.95;
+  }
+  72% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.04) rotate(8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes nwOverlayFinishFade {
+  0%,
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes nwVeilFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.nw-organic-expand {
+  transform-origin: 0px 0px;
+  animation: nwOrganicExpand 0.76s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+}
+
+.nw-organic-border-expand {
+  transform-origin: 0px 0px;
+  animation: nwOrganicBorderExpand 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.nw-season-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: 1.5rem;
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+  opacity: 1;
+  will-change: opacity;
+}
+
+.nw-season-overlay.returning {
+  animation: nwVeilFadeIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nw-season-overlay.revealed {
+  pointer-events: none;
+  animation: nwOverlayFinishFade 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes nwValueFadeIn {
+  from {
+    opacity: 0.25;
+    filter: blur(2px);
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translateY(0px);
+  }
+}
+
+.nw-value-reveal {
+  animation: nwValueFadeIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nw-theme-winter {
+  background:
+    radial-gradient(circle at 4% 12%, rgba(224, 242, 254, 0.36), transparent 34%),
+    radial-gradient(circle at 96% 88%, rgba(255, 255, 255, 0.32), transparent 36%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.14), rgba(15, 61, 36, 0.1) 50%, rgba(224, 242, 254, 0.18));
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+.nw-theme-monsoon {
+  background:
+    radial-gradient(circle at 6% 10%, rgba(56, 189, 248, 0.28), transparent 36%),
+    radial-gradient(circle at 94% 90%, rgba(14, 116, 144, 0.28), transparent 38%),
+    linear-gradient(165deg, rgba(15, 76, 58, 0.16), rgba(15, 52, 68, 0.28));
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  border: 1px solid rgba(186, 230, 253, 0.3);
+}
+
+.nw-theme-grishmo {
+  background:
+    radial-gradient(circle at 95% 10%, rgba(250, 204, 21, 0.36), transparent 38%),
+    radial-gradient(circle at 5% 92%, rgba(251, 146, 60, 0.2), transparent 34%),
+    linear-gradient(145deg, rgba(254, 249, 195, 0.1), rgba(20, 83, 45, 0.1));
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  border: 1px solid rgba(253, 224, 71, 0.38);
+}
+
+.nw-theme-sharat {
+  background:
+    radial-gradient(circle at 10% 16%, rgba(255, 255, 255, 0.34), transparent 34%),
+    radial-gradient(circle at 90% 84%, rgba(226, 232, 240, 0.22), transparent 34%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.1), rgba(15, 61, 36, 0.06) 55%, rgba(203, 213, 225, 0.12));
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+}
+
+.nw-theme-hemanta {
+  background:
+    radial-gradient(circle at 8% 88%, rgba(251, 191, 36, 0.34), transparent 38%),
+    radial-gradient(circle at 92% 14%, rgba(253, 230, 138, 0.28), transparent 36%),
+    linear-gradient(145deg, rgba(254, 243, 199, 0.16), rgba(120, 53, 15, 0.14) 55%, rgba(20, 83, 45, 0.12));
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  border: 1px solid rgba(253, 224, 71, 0.38);
+}
+
+.nw-theme-basanta {
+  background:
+    radial-gradient(circle at 94% 14%, rgba(244, 114, 182, 0.28), transparent 36%),
+    radial-gradient(circle at 6% 86%, rgba(134, 239, 172, 0.26), transparent 36%),
+    linear-gradient(145deg, rgba(251, 207, 232, 0.1), rgba(21, 128, 61, 0.09));
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  border: 1px solid rgba(251, 207, 232, 0.4);
+}
+
+@keyframes nwSnowDrift {
+  0% {
+    transform: translate(0, -10px) rotate(0deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(18px, 175px) rotate(120deg);
+    opacity: 0;
+  }
+}
+
+@keyframes nwRainStreak {
+  0% {
+    transform: translate(0, -14px) skewX(-14deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate(-16px, 180px) skewX(-14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes nwHeatSpark {
+  0%,
+  100% {
+    transform: translateY(0) scale(0.7);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateY(-12px) scale(1.25);
+    opacity: 0.95;
+  }
+}
+
+@keyframes nwSharotCloud {
+  0%,
+  100% {
+    transform: translateX(0px) translateY(0px);
+    opacity: 0.62;
+  }
+  50% {
+    transform: translateX(8px) translateY(-2px);
+    opacity: 0.88;
+  }
+}
+
+@keyframes nwHemantaGlow {
+  0%,
+  100% {
+    transform: translateY(0px) scale(0.85);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translateY(-6px) scale(1.25);
+    opacity: 0.95;
+  }
+}
+
+@keyframes nwPetalSpin {
+  0% {
+    transform: translate(0, -8px) rotate(0deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-14px, 175px) rotate(240deg);
+    opacity: 0;
+  }
+}
+
+.nw-p-snow {
+  position: absolute;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 4px rgba(224, 242, 254, 0.8);
+  animation: nwSnowDrift linear infinite;
+}
+
+.nw-p-rain {
+  position: absolute;
+  width: 1.5px;
+  border-radius: 9999px;
+  background: linear-gradient(to bottom, transparent, rgba(186, 230, 253, 0.9));
+  animation: nwRainStreak linear infinite;
+}
+
+.nw-p-spark {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, #fef08a, rgba(251, 146, 60, 0.1));
+  animation: nwHeatSpark ease-in-out infinite;
+}
+
+.nw-p-cloud {
+  position: absolute;
+  filter: blur(0.6px) drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06));
+  animation: nwSharotCloud 8.5s ease-in-out infinite;
+}
+
+.nw-p-harvest {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, #fde68a 0%, #f59e0b 65%, transparent 100%);
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.65);
+  animation: nwHemantaGlow ease-in-out infinite;
+}
+
+.nw-p-petal {
+  position: absolute;
+  border-radius: 9999px 0 9999px 9999px;
+  background: rgba(251, 207, 232, 0.92);
+  animation: nwPetalSpin linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nw-p-snow,
+  .nw-p-rain,
+  .nw-p-spark,
+  .nw-p-cloud,
+  .nw-p-harvest,
+  .nw-p-petal,
+  .nw-value-reveal,
+  .nw-organic-expand,
+  .nw-organic-border-expand {
+    animation: none;
+  }
+
+  .nw-organic-border-expand {
+    opacity: 0;
+  }
+
+  .nw-season-overlay.revealed {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    animation: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .nw-season-overlay.returning {
+    animation: none;
+    opacity: 1;
+  }
+}

@@ -1592,7 +1592,7 @@ export const AssistantDrawer: React.FC<AssistantDrawerProps> = ({
       if (asExpense) {
         const itemsDescription = validItems
           .map((i) => (i.price > 0 ? `${i.name}: ${formatMoney(i.price, currency)}` : i.name))
-          .join(', ');
+          .join('\n');
         await onAddMemoAsExpense({
           title:
             preview.memo.note.trim() || `${assistantT.memo.bazarMemoPrefix} (${preview.memo.date})`,

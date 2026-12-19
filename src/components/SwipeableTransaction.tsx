@@ -358,7 +358,7 @@ export const SwipeableTransaction: React.FC<SwipeableTransactionProps> = ({
             </p>
             {hierarchy.extraNote && (
               <p className="mt-1 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
-                {hierarchy.extraNote}
+                {hierarchy.extraNote.replace(/\r?\n+/g, ', ')}
               </p>
             )}
           </div>
